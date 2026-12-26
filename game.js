@@ -1,0 +1,1914 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const paths = {
+  debug: "M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-7 0v6",
+  history: "M3 11a9 9 0 1 1 2 7M3 4v7h6M12 7v5l3 2",
+  sound: "M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8M19 5q7 7 0 14",
+  mute: "M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6",
+  help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2q-2 1-2 3M12 17v.2",
+  clock: "M21 13a9 9 0 1 1-18 0 9 9 0 1 1 18 0M10 1h4m-2 7v5l3 2",
+  pause: "M8 5v14M16 5v14",
+  reset: "M4 10a8.6 8.6 0 1 1 1 7M4 4v6h6",
+  plus: "M12 5v14M5 12h14",
+  lock: "M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2M7 10V7a5 5 0 0 1 10 0v3M12 14v3",
+  open: "M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2M7 10V7a5 5 0 0 1 10 0M12 14v3",
+  gauge: "M3 18a10 10 0 1 1 18 0ZM12 14l5-6M5 8l2 2M12 4v2",
+  pick: "M2 19l7-7 3 3-7 7zM11 13l9-10h2v4",
+  horizontal: "M2 12h20m-5-5 5 5-5 5M7 7l-5 5 5 5",
+  vertical: "M12 2v20M7 7l5-5 5 5M7 17l5 5 5-5",
+  mouse: "M5 9a7 7 0 1 1 14 0v6a7 7 0 1 1-14 0ZM12 6v4",
+};
+function icon(name) {
+  return (
+    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' +
+    (name === "pause" ? 3 : 1.8) +
+    '" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+    paths[name] +
+    '"/></svg>'
+  );
+}
+document.querySelectorAll("[data-icon]").forEach((el) => {
+  el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon));
+  if (el.ariaLabel) el.title = el.ariaLabel;
+});
+const canvas = $("scene"),
+  modal = $("modal");
+let ctx = canvas.getContext("2d");
+ctx.scale(2, 2);
+ctx.lineJoin = "round";
+const clamp = (v, min, max) => Math.max(min, Math.min(v, max));
+let records = [];
+try {
+  records = JSON.parse(localStorage.pinpoint || "[]");
+} catch {}
+let number = (records[0]?.number || 0) + 1,
+  level = 0,
+  seed,
+  pins,
+  profile = 0,
+  tension,
+  tensionTarget = null,
+  elapsed,
+  running,
+  won,
+  held,
+  aim,
+  x,
+  y,
+  knob = 0,
+  repeatIn = 0,
+  muted = false,
+  audio,
+  feedbackUntil = 0;
+// Coordinates increase downward. The hook and blade stay in the open
+// keyway, even at maximum lift and between adjacent chambers.
+const depths = [10, 18, 27],
+  shear = 193,
+  roof = 289,
+  wardY = 328,
+  pinRest = wardY + 9, // The tapered tip projects below the side ward.
+  keywayBottom = 390,
+  minTip = roof + 1.5;
+// Side projection of the usable passage between two wards.
+const keyways = [
+  { name: "Open", top: roof, bottom: keywayBottom, end: 245 },
+  { name: "Narrow", top: 340, bottom: 364, end: 257 },
+  { name: "Stepped", top: 340, bottom: 372, end: 274 },
+];
+let way = keyways[0],
+  topWrench = true;
+let pivot, pivotX, wrench, entranceTop, floorHeight, limitCache;
+// In warded openings the upper tooth seats behind the lip. Only its
+// lower edge projects into the passage. The bottom blade extends farther.
+function seatWrench() {
+  const open = way.top === roof;
+  if (topWrench) {
+    const bottom = way.top + (open ? 30 : 2);
+    wrench = { top: bottom - 30, bottom, end: open ? 308 : way.end };
+  } else {
+    wrench = { top: keywayBottom - 19, bottom: keywayBottom, end: 349 };
+  }
+  entranceTop = topWrench ? wrench.bottom : way.top;
+  floorHeight = topWrench ? way.bottom : Math.min(way.bottom, wrench.top);
+  // Keep the pivot above the support so the shaft can lie flat at rest.
+  pivot = open && topWrench ? 368 : floorHeight - 10.5;
+  pivotX = open ? 215 : 241;
+  limitCache = null;
+}
+function fits(i = profile) {
+  return i < depths.length && depths[i] + 11 <= floorHeight - entranceTop;
+}
+// Outside the lock there is no fixed pivot. Support the hook at its tip
+// and rotate the handle as the curved neck slides between the wards.
+let entry;
+function approach(dt) {
+  const pitch = held ? 0 : entry.aim;
+  entry.tilt += clamp(pitch - entry.tilt, -3 * dt, 3 * dt);
+  y = entranceTop + 1.5 + entry.tilt * 7;
+  entry.slope = entry.tilt * 0.18;
+  // Sweep the round stroke against the leading corner of the lower ward.
+  // The first point on the hook to hit it determines insertion depth.
+  let stop = Infinity;
+  for (let d = 0; d <= 39; d += 0.25) {
+    const center = surface(x - d, y) + 4;
+    const dy = Math.max(0, floorHeight - center);
+    if (dy <= 5.5) stop = Math.min(stop, 245 + d - Math.sqrt(5.5 ** 2 - dy ** 2));
+  }
+  x = Math.min(stop, x + clamp(entry.target - x, -470 * dt, 470 * dt));
+  entry.stuck = x >= stop - 0.01;
+}
+function withdrawPick() {
+  held = false;
+  x = 195;
+  entry = { target: x, tilt: 0.45, aim: 0.45, stuck: false, withdrawn: true };
+}
+function positionPick() {
+  held = false;
+  if (!fits()) {
+    withdrawPick();
+    entry.withdrawn = false;
+  } else if (!entry?.withdrawn) {
+    entry = null;
+    x = clamp(x, 266, 793.5);
+  }
+  aim = y = restTip();
+  if (entry) approach(0);
+  $("keyway").textContent = way.name + " keyway";
+  $("keyway").classList.toggle("obstructed", !fits());
+  feedbackUntil = 0;
+}
+function restTip() {
+  return Math.min(pinRest + 6, pivot - depths[profile]);
+}
+// Angle in degrees. Torque, contact stiffness and friction use game units.
+let angle = 0,
+  shownAngle = 0;
+const low = 24,
+  high = 80;
+function binding(p) {
+  return p.state === "free" && p.load > 0.85 && tension >= low && tension < high;
+}
+function plug(dt) {
+  for (const p of pins) {
+    const caught = p.state === "false";
+    const shoulder = caught && p.type === "Spool";
+    const pushing = shoulder && held && contact(p, y) >= p.lift - 0.2 && tension < high;
+    p.pressure = pushing ? Math.min(1, p.pressure + (dt * 1.65) / p.k) : 0;
+    // The narrower waist admits extra plug travel. Pushing against
+    // the shoulder adds a restoring torque as the pin widens again.
+    p.stop = p.gap + (caught ? (shoulder ? 0.85 : 0.14) : 0);
+  }
+  angle = equilibrium();
+  for (const p of pins) p.load = p.state === "set" ? 0 : contactLoad(p, angle);
+}
+function contactLoad(p, a) {
+  return p.stiffness * Math.max(0, a - p.stop);
+}
+function equilibrium(candidate = null) {
+  // Solve the monotone torque balance by bisection. Every contacting
+  // pin shares load, so removing one changes the forces on all others.
+  let left = 0,
+    right = 8;
+  for (let i = 0; i < 16; i++) {
+    const a = (left + right) / 2;
+    let torque = 16 + a;
+    for (const p of pins) {
+      if (p.state === "set" && p !== candidate) continue;
+      torque += contactLoad(p, a);
+      torque += p.pressure * 24 * Math.max(0, a - p.gap + 0.65);
+    }
+    if (torque < tension) left = a;
+    else right = a;
+  }
+  return left;
+}
+// Scale vertical spring acceleration into the contact solver's force units.
+// An overset key pin bears against the chamber wall. As more of its
+// rounded end clears the edge, more of the side load resists sliding.
+function springForce(p) {
+  return (1450 + 14 * p.lift) * p.k;
+}
+function oversetGrip(p, load = p.load) {
+  const overlap = clamp((p.lift - p.target) / 10, 0, 1);
+  return load * p.friction * (0.65 + 0.35 * overlap);
+}
+const springScale = 225;
+function canWedge(p) {
+  // A set pin normally carries no load. Include it in a trial torque
+  // balance to check whether the rising key pin can wedge at the seam.
+  const load = p.state === "set" ? contactLoad(p, equilibrium(p)) : p.load;
+  return oversetGrip(p, load) >= springForce(p) / springScale;
+}
+function notches(p) {
+  if (p.type === "Spool") return [11];
+  if (p.type === "Serrated") return [21, 14, 7].filter((d) => d < p.target);
+  return [];
+}
+// Positional mechanical cues. Each one also has a caption for muted play.
+const cues = {
+  probeSet: ["ting-ting", [1390, 0.095], [2220, 0.14]],
+  probeUnset: ["tok", [245, 0.095]],
+  touch: ["tap", [950, 0.038], [1920, 0.02]],
+  bind: ["tuk", [460, 0.06], [910, 0.036]],
+  rub: ["scritch", [320, 0.08]],
+  bounce: ["ting", [1480, 0.075]],
+  set: ["CLICK", [1750, 0.075], [3340, 0.044], [870, 0.04]],
+  catch: ["clunk", [335, 0.15], [182, 0.14]],
+  notch: ["tik-tik", [2240, 0.04], [1580, 0.04]],
+  tick: ["tik", [2040, 0.03]],
+  release: ["creak", [510, 0.085], [630, 0.11]],
+  over: ["thunk", [168, 0.18], [112, 0.13]],
+  drop: ["rattle", [730, 0.055], [490, 0.075], [315, 0.07]],
+  win: ["OPEN", [880, 0.35], [1320, 0.45]],
+};
+let captions = [],
+  traces = new Map(),
+  touchingWalls = new Set(),
+  effectTime = 0;
+function sound(kind, at = x, height = y) {
+  const [label, ...tones] = cues[kind];
+  const silent = muted || !audio || audio.state !== "running";
+  const probe = kind === "probeSet" || kind === "probeUnset";
+  if (silent || probe) {
+    let top = height - 50;
+    while (
+      captions.some(
+        (c) => Math.abs(c.height - top) < 30 && Math.abs(c.at - at) < 83 && effectTime - c.time < 0.92,
+      )
+    )
+      top -= 32;
+    captions.push({ label, at, height: top, time: effectTime, kind });
+    if (silent) return;
+  }
+  const t = audio.currentTime;
+  const pan = audio.createStereoPanner();
+  pan.pan.value = clamp((at - 550) / 430, -0.8, 0.8);
+  pan.connect(audio.destination);
+  const quiet = ["touch", "bounce", "bind", "rub"].includes(kind);
+  tones.forEach(([f, d], i) => {
+    const o = audio.createOscillator(),
+      g = audio.createGain();
+    const start = t + i * (kind === "set" ? 0.009 : 0.055);
+    o.type = ["over", "catch", "release", "bind", "probeUnset"].includes(kind) ? "triangle" : "sine";
+    o.frequency.setValueAtTime(f, start);
+    o.frequency.exponentialRampToValueAtTime(
+      f * (kind === "win" || kind === "probeSet" ? 1 : kind === "release" ? 1.28 : 0.65),
+      start + d,
+    );
+    g.gain.setValueAtTime(quiet ? 0.048 : 0.125, start);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + d);
+    o.connect(g).connect(pan);
+    o.start(start);
+    o.stop(start + d);
+  });
+  // A short, filtered impact gives the synthesized clicks a physical attack.
+  const length = kind === "rub" ? 0.105 : 0.016;
+  const noise = audio.createBuffer(1, Math.ceil(audio.sampleRate * length), audio.sampleRate);
+  const data = noise.getChannelData(0);
+  for (let i = 0; i < data.length; i++)
+    data[i] = (Math.random() * 2 - 1) * (1 - i / data.length) ** 3 * (quiet ? 0.08 : 0.16);
+  const hit = audio.createBufferSource(),
+    filter = audio.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.value = kind === "rub" ? 2400 : tones[0][0] * 2;
+  hit.buffer = noise;
+  hit.connect(filter).connect(pan);
+  hit.start(t);
+  hit.onended = () => hit.disconnect();
+}
+function trace(id, at, h) {
+  traces.set(id, { at, h, time: effectTime });
+}
+// One reading per deliberate lift. A false set or overset can resist
+// the hook without moving. Incidental shaft contact only gives a tap.
+function probePin(p, previous) {
+  if (!held) {
+    p.probed = false;
+    return;
+  }
+  if (p.probed || !p.touching || Math.abs(p.x - x) > reach || tension >= high) return;
+  if (p.lift <= previous && p.state !== "false" && p.state !== "over") return;
+  p.probed = true;
+  const kind = p.state === "set" ? "probeSet" : "probeUnset";
+  captions = captions.filter((c) => c.at !== p.x || !c.kind.startsWith("probe"));
+  sound(kind, p.x, pinRest - p.lift);
+}
+function pinContact(p, previous) {
+  // The pick can bear against a jammed pin without lifting it at all.
+  const touching = Math.abs(p.hitHeight - p.lift) < 0.16;
+  if (touching) {
+    const at = p.hitX;
+    trace(p, at, surface(at, y) - 1);
+    if (!p.touching && effectTime - p.lastTap > 0.14) {
+      p.lastTap = effectTime;
+      sound(binding(p) ? "bind" : "touch", at, pinRest - p.lift);
+    }
+  } else if (previous > 0 && !p.lift && p.fall > 5 && p.state === "free") {
+    if (!p.dropped) sound("bounce", p.x, pinRest);
+  }
+  p.fall = p.lift ? Math.max(p.fall, p.lift) : 0;
+  p.touching = touching;
+  probePin(p, previous);
+}
+function enableAudio() {
+  if (!muted && window.AudioContext) {
+    audio ??= new AudioContext();
+    if (audio.state === "suspended") audio.resume();
+  }
+}
+window.addEventListener("pointerdown", enableAudio);
+$("sound").onclick = () => {
+  muted = !muted;
+  $("sound").innerHTML = icon(muted ? "mute" : "sound");
+  $("sound").title = $("sound").ariaLabel = muted ? "Enable sounds" : "Mute sounds";
+  enableAudio();
+};
+function format(ms) {
+  return [Math.floor(ms / 60000), Math.floor(ms / 1000) % 60]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+function label() {
+  return "Lock " + String(number).padStart(2, "0");
+}
+function message(text) {
+  if (!debug && !won) text = "";
+  $("feedback").textContent = text;
+  feedbackUntil = performance.now() + 1650;
+}
+function update() {
+  const done = pins.filter((p) => p.state === "set").length;
+  $("count").textContent = done + " / " + pins.length + " pins set";
+  $("marks").innerHTML = pins
+    .map((p, i) => '<i style="background:' + (i < done ? "#66e4bf" : "") + '"></i>')
+    .join("");
+  $("status").innerHTML = won ? icon("open") + " Unlocked" : icon("lock") + " Locked";
+}
+const pips = Array.from({ length: 50 }, (_, i) => {
+  const pip = document.createElement("i");
+  const value = (i + 1) * 2;
+  pip.setAttribute("data-value", value + "%");
+  pip.onclick = () => {
+    if (modal.open || won) return;
+    knob = 0;
+    tensionTarget = value === tension ? null : value;
+    repeatIn = 0;
+  };
+  $("gauge").append(pip);
+  return pip;
+});
+function gauge() {
+  $("percent").textContent = tension + "%";
+  const color = tension >= high ? "#ff9576" : tension < low ? "#ecc06a" : "#66e4bf";
+  pips.forEach((pip, i) => {
+    pip.style.backgroundColor = i * 2 < tension ? color : "";
+  });
+}
+function reset() {
+  traces.clear();
+  captions = [];
+  touchingWalls.clear();
+  effectTime = 0;
+  $("replay").hidden = true;
+  canvas.style.cursor = "crosshair";
+  tension = 25;
+  tensionTarget = null;
+  $("gauge").style.pointerEvents = "";
+  elapsed = 0;
+  running = false;
+  won = 0;
+  keyTravel = 0;
+  keyDrag = null;
+  $("top").disabled = $("bottom").disabled = false;
+  revealDelay = 0;
+  held = false;
+  knob = 0;
+  x = pins[0].x;
+  entry = null;
+  positionPick();
+  pins.forEach((p) =>
+    Object.assign(p, {
+      lift: 0,
+      v: 0,
+      state: "free",
+      passed: 0,
+      pressure: 0,
+      dropped: 0,
+      touching: false,
+      probed: false,
+      lastTap: -1,
+      fall: 0,
+      hitX: 0,
+      hitHeight: -Infinity,
+    }),
+  );
+  plug(0);
+  shownAngle = angle;
+  $("lockName").textContent = label();
+  $("time").textContent = "00:00";
+  message("");
+  update();
+  gauge();
+}
+// Keep the generator local to the lock so drawing and audio cannot affect it.
+function seededRandom(code) {
+  let state = 0;
+  for (const char of code) state = (Math.imul(state, 31) + char.charCodeAt(0)) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let n = Math.imul(state ^ (state >>> 15), state | 1);
+    n ^= n + Math.imul(n ^ (n >>> 7), n | 61);
+    return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function generate(code) {
+  level = $("difficulty").selectedIndex;
+  const prefix = "EMH"[level] + "-";
+  const previous = seed;
+  do {
+    seed =
+      code ||
+      prefix +
+        Math.floor(Math.random() * 36 ** 6)
+          .toString(36)
+          .toUpperCase()
+          .padStart(6, "0");
+  } while (!code && seed === previous);
+  $("seed").textContent = "Seed " + seed;
+  const random = seededRandom(seed);
+  $("difficulty").previousElementSibling.style.color = ["", "#efc16c", "#ff926e"][level];
+  const n = level ? 6 : 5,
+    security = [0, 1, 5][level] + (level ? Math.floor(random() * 2) : 0);
+  // Use one chamber as the machining datum. Keep the existing random
+  // stream for the cuts, driver types and springs of previously shared seeds.
+  const offsets = Array.from({ length: n }, (_, i) => (i ? random() - 0.5 : 0));
+  const offset = Math.floor(random() * n);
+  pins = offsets.map((offsetError, i) => ({
+    x: 550 + (i - (n - 1) / 2) * (level ? 87 : 106),
+    offsetError,
+    target: 15 + Math.floor(random() * 27),
+    type: (i + offset) % n < security ? (random() < 0.5 ? "Spool" : "Serrated") : "Standard",
+    k: level === 2 ? 0.75 + random() * 0.65 : 1,
+  }));
+  // Guarantee a visible difference in cut depths and room for all three grooves.
+  pins[0].target = 15 + Math.floor(random() * 5);
+  pins[n - 1].target = 37 + Math.floor(random() * 5);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pins[i].target, pins[j].target] = [pins[j].target, pins[i].target];
+  }
+  for (const p of pins) if (p.type === "Serrated") p.target = Math.max(24, p.target);
+  const tolerance = [4.8, 3.2, 1.9][level];
+  for (const p of pins) {
+    const diameterError = (random() - 0.5) * tolerance * 0.32;
+    p.tolerance = tolerance;
+    p.diameterError = diameterError;
+    p.gap = Math.max(0.55, 3.6 + tolerance * p.offsetError - diameterError);
+    p.stiffness = 36 + random() * 12;
+    p.friction = 0.85 + random() * 0.3;
+    // The driver can stay on the lip slightly past its initial contact.
+    p.retention = p.gap - 0.12 - random() * 0.2;
+  }
+  // Keep the original pin stream independent of the ward geometry.
+  const roll = seededRandom("keyway-" + seed)();
+  way = keyways[roll < [0.12, 0.24, 0.3][level] ? 1 : roll < [0.3, 0.56, 0.68][level] ? 2 : 0];
+  seatWrench();
+  reset();
+}
+function next() {
+  number++;
+  generate();
+}
+$("seed").onclick = () => {
+  dialog(
+    "Lock seed",
+    `<p>Share this code to replay the same lock. E, M and H select the difficulty. Enter a number or letters without a prefix to use the current difficulty.</p>
+  <input id="code" aria-label="Lock seed" maxlength="18" value="${seed}" spellcheck="false">
+  <small id="error" role="alert"></small>`,
+    "Load lock",
+  );
+  const input = $("code");
+  const load = () => {
+    const match = /^(?:([EMH])-)?([A-Z0-9]{1,16})$/.exec(input.value.trim().toUpperCase());
+    if (!match) {
+      $("error").textContent = "Use 1–16 letters or digits, optionally prefixed by E-, M- or H-.";
+      return;
+    }
+    const difficulty = match[1] || "EMH"[level];
+    $("difficulty").selectedIndex = "EMH".indexOf(difficulty);
+    modal.close();
+    number++;
+    generate(difficulty + "-" + match[2]);
+  };
+  modal.querySelector("button").onclick = load;
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      load();
+    }
+  };
+  input.select();
+};
+$("newLock").onclick = next;
+$("reset").onclick = reset;
+for (const side of ["top", "bottom"]) {
+  $(side).onclick = () => {
+    if (won || modal.open || topWrench === (side === "top")) return;
+    withdrawPick();
+    topWrench = side === "top";
+    seatWrench();
+    positionPick();
+    touchingWalls.clear();
+    $("top").setAttribute("aria-pressed", String(topWrench));
+    $("bottom").setAttribute("aria-pressed", String(!topWrench));
+  };
+}
+["Shallow", "Medium", "Deep"].forEach((name, i) => {
+  const b = document.createElement("button");
+  b.innerHTML =
+    '<svg width="76" height="20" viewBox="0 0 76 20"><path stroke="currentColor" stroke-linecap="round" stroke-width="2.6" fill="none" d="M3 17H54Q61 17 70 ' +
+    (10 - i * 4) +
+    '"/></svg>' +
+    name;
+  b.classList.toggle("active", i === 0);
+  b.onclick = () => {
+    if (won) return;
+    profile = i;
+    positionPick();
+    [...$("profiles").children].forEach((el) => el.classList.toggle("active", el === b));
+  };
+  $("profiles").append(b);
+});
+function adjust(delta) {
+  if (modal.open || won) return;
+  running = true;
+  tension = clamp(tension + delta, 0, 100);
+  gauge();
+  message("");
+  feedbackUntil = 0;
+}
+function start(dir) {
+  tensionTarget = null;
+  knob = dir;
+  repeatIn = 0.3;
+  adjust(dir);
+}
+for (const [id, d] of [
+  ["up", 1],
+  ["down", -1],
+]) {
+  $(id).onpointerdown = (e) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    start(d);
+  };
+  $(id).onclick = (e) => {
+    if (!e.detail) {
+      tensionTarget = null;
+      adjust(d);
+    }
+  };
+}
+const keys = { w: 1, arrowup: 1, s: -1, arrowdown: -1 };
+window.onkeydown = (e) => {
+  if (modal.open || e.target.tagName === "SELECT") return;
+  if (e.key === "Escape") pause();
+  let d = keys[e.key.toLowerCase()];
+  if (d) {
+    e.preventDefault();
+    enableAudio();
+    if (!e.repeat) start(d);
+  }
+};
+window.onkeyup = (e) => {
+  if (keys[e.key.toLowerCase()] === knob) knob = 0;
+};
+window.onpointerup = window.onpointercancel = (e) => {
+  if (keyDrag && keyDrag.id === e.pointerId) {
+    if (e.type === "pointerup") dragKey(e);
+    releaseKey();
+  }
+  held = false;
+  knob = 0;
+};
+$("difficulty").onchange = () => {
+  next();
+  $("difficulty").blur();
+};
+function move(e) {
+  if (modal.open || held) return;
+  if (won) {
+    if (keyDrag) dragKey(e);
+    else if (waitingForKey()) canvas.style.cursor = overKey(e) ? "grab" : "default";
+    return;
+  }
+  const r = canvas.getBoundingClientRect();
+  if (entry?.withdrawn) {
+    entry = null;
+    positionPick();
+  }
+  if (entry) {
+    // Spread the short approach over a useful amount of mouse travel.
+    entry.target = clamp(131 + ((e.clientX - r.left) * 355) / r.width, 145, 300);
+    entry.aim = clamp((((e.clientY - r.top) * 460) / r.height - 100) / 310, 0, 1);
+    return;
+  }
+  x = clamp(((e.clientX - r.left) * 1100) / r.width, 266, 793.5);
+  aim = clamp(
+    restTip() + (((e.clientY - r.top) * 460) / r.height - 325) * 0.1,
+    restTip() - 9,
+    lowerLimit(),
+  );
+}
+canvas.onpointermove = move;
+canvas.onpointerdown = (e) => {
+  if (e.button || modal.open) return;
+  if (won) {
+    if (waitingForKey() && !keyDrag && overKey(e)) {
+      canvas.setPointerCapture(e.pointerId);
+      keyDrag = { id: e.pointerId, start: keyPointer(e).x, travel: keyTravel };
+      canvas.style.cursor = "grabbing";
+    }
+    return;
+  }
+  move(e);
+  canvas.setPointerCapture(e.pointerId);
+  for (const p of pins) p.probed = false;
+  held = true;
+  if (!entry) running = true;
+  else if (entry.stuck) sound("rub", 245, floorHeight);
+};
+const revealDuration = 1.5;
+let finishTension, lastGauge, revealDelay;
+function coverOpacity() {
+  const t = revealDelay / revealDuration;
+  return t * t * (3 - 2 * t);
+}
+function solve() {
+  tensionTarget = null;
+  $("gauge").style.pointerEvents = "none";
+  $("top").disabled = $("bottom").disabled = true;
+  finishTension = lastGauge = tension;
+  canvas.style.cursor = "default";
+  won = 1;
+  revealDelay = revealDuration;
+  held = false;
+  knob = 0;
+  records.unshift({ number, seed, difficulty: $("difficulty").value, elapsed, date: Date.now() });
+  try {
+    localStorage.pinpoint = JSON.stringify(records);
+  } catch {}
+  sound("win", 550, 288);
+  message("Unlocked in " + format(elapsed));
+}
+// Surface shared by the rendered hook and the contact solver.
+function surface(at, tip) {
+  const d = x - at,
+    h = depths[profile];
+  if (entry) return tip + h * (1 - clamp(1 - d / 39, 0, 1) ** 2) - d * entry.slope;
+  return (
+    pivot + ((tip + h - pivot) * (at - pivotX)) / (x - pivotX) - h * Math.pow(clamp(1 - d / 39, 0, 1), 2)
+  );
+}
+// Expand the pin outline by the round pick stroke and pin border. The
+// quadratic at the nose and the two bevels match drawPin's canvas path.
+const radius = 11 / 2 + 1.5 / 2;
+const reach = 21 + radius;
+const clearance = Array.from({ length: Math.ceil(reach * 16) + 1 }, (_, i) => {
+  const distance = i / 16;
+  let height = -Infinity;
+  for (let j = 0; j <= 21 * 16; j++) {
+    const a = j / 16;
+    const dy = radius ** 2 - (distance - a) ** 2;
+    if (dy >= 0) height = Math.max(height, Math.sqrt(dy) - (a <= 9 ? 4 * (a / 9) ** 2 : a - 5));
+  }
+  return height;
+});
+function contact(p, tip, locate = false) {
+  if (locate) p.hitHeight = -Infinity;
+  if (p.x > x + reach) return 0;
+  let lift = -Infinity;
+  // Include the end cap at its exact fractional position.
+  const right = Math.min(x, p.x + reach);
+  for (let at = right; at >= p.x - reach; at -= 0.5) {
+    const offset = clearance[Math.floor(Math.abs(at - p.x) * 16)];
+    const rise = pinRest + offset - surface(at, tip) - 4;
+    if (rise > lift) {
+      lift = rise;
+      if (locate) p.hitX = at;
+    }
+  }
+  if (locate) p.hitHeight = lift;
+  return Math.max(0, lift);
+}
+function catchHint(p) {
+  return p.type === "Spool"
+    ? "Spool caught · Keep lifting and ease to 27–32%"
+    : "Serration caught · Keep lifting and ease to 24–29%";
+}
+function step(dt) {
+  effectTime += dt;
+  for (const [id, t] of traces) if (effectTime - t.time >= 2.8) traces.delete(id);
+  while (captions.length && effectTime - captions[0].time > 1.15) captions.shift();
+  if (won) {
+    if (revealDelay > 0) {
+      revealDelay = Math.max(0, revealDelay - dt);
+      return;
+    }
+    if (won >= turnEnd) return;
+    if (waitingForKey()) return;
+    if (won < keyReady) {
+      won = Math.min(keyReady, won + dt * 1000);
+      if (waitingForKey()) message("Drag the key right to turn the plug · Drag left to pull it back");
+    } else {
+      won = Math.min(turnEnd, won + dt * 1000);
+    }
+    $("replay").hidden = won < turnEnd;
+    angle = 8 * (1 - ease(300, 820)) + keyAngle();
+    tension = Math.round(finishTension * (1 - ease(300, 820)));
+    if (tension !== lastGauge) {
+      gauge();
+      lastGauge = tension;
+    }
+    // Let the pins settle as the pick leaves the lock.
+    y = Math.min(restTip(), y + dt * 320);
+    if (won <= keyReady) {
+      for (const p of pins) p.lift = Math.max(0, p.lift - dt * 300);
+    }
+    return;
+  }
+  if (tensionTarget !== null) {
+    // Let the lock react to every percentage point before taking the next step.
+    repeatIn -= dt;
+    if (repeatIn <= 0) {
+      adjust(Math.sign(tensionTarget - tension));
+      if (tension === tensionTarget) tensionTarget = null;
+      repeatIn += 1 / 150;
+    }
+  } else if (knob) {
+    repeatIn -= dt;
+    if (repeatIn <= 0) {
+      adjust(knob);
+      repeatIn += 0.05;
+    }
+  }
+
+  plug(dt);
+  const locked = tension >= high;
+  const blocked = (p) => locked || p.state === "false";
+  let changed = false;
+  const dropped = [];
+  for (const p of pins) {
+    p.dropped = Math.max(0, p.dropped - dt);
+    const spool = p.type === "Spool" && p.state === "false";
+    const cleared = spool && p.pressure > 0.25 && angle <= p.gap + 0.08 && tension >= low;
+    const lost = p.state === "set" && angle < p.retention;
+    const released = p.state === "false" && (cleared || tension < (spool ? 24 : 30));
+    if (lost || released) {
+      if (lost) {
+        p.dropped = 2;
+        dropped.push(pins.indexOf(p) + 1);
+      }
+      if (lost || tension < low) p.passed = 0;
+      p.state = "free";
+      p.pressure = 0;
+      changed = true;
+      if (cleared) {
+        message("Spool cleared · Keep lifting until the click");
+        sound("release", p.x, pinRest - p.lift);
+      }
+    }
+    if (tension < low) p.passed = 0;
+  }
+  if (changed) plug(0);
+  if (dropped.length) {
+    for (const n of dropped) sound("drop", pins[n - 1].x, pinRest);
+    message("Dropped · " + dropped.join(", "));
+  }
+  if (entry) approach(dt);
+  else {
+    const touching = pins.find((p) => Math.abs(p.x - x) <= reach);
+    const drag =
+      touching && contact(touching, y) > 0 ? Math.min(1.7, (touching.load * touching.friction) / 18) : 0;
+    const friction = pins.some(
+      (p) => (p.state === "set" || p.state === "over") && contact(p, y) >= p.target - 1,
+    )
+      ? 0.22
+      : 1;
+    const speed = held
+      ? (68 * friction) / (1 + drag) / ((touching?.k || 1) * (0.65 + tension / 115))
+      : 230;
+    const travel = speed * dt;
+    let desired = Math.max(upperLimit(), held ? y - travel : y + clamp(aim - y, -travel, travel));
+    // Limit rotation against jammed pins and the roof of the keyway.
+    for (const p of pins) {
+      const cleared = p.state === "free" && p.passed && !binding(p);
+      const limit = blocked(p) ? p.lift : cleared ? p.target : p.target + 13;
+      if (contact(p, desired) > limit) {
+        let lo = desired,
+          hi = pivot - depths[profile];
+        for (let j = 0; j < 10; j++) {
+          let m = (lo + hi) / 2;
+          if (contact(p, m) > limit) lo = m;
+          else hi = m;
+        }
+        desired = hi;
+      }
+    }
+    y = Math.min(desired, lowerLimit());
+  }
+  wallContacts();
+  for (const p of pins) {
+    const support = contact(p, y, true);
+    const previous = p.lift;
+    if (!blocked(p) && p.state === "over") {
+      // The hook can push a wedged pin higher, but it cannot fall until
+      // both the pick support and the friction holding it up are gone.
+      p.lift = Math.max(p.lift, support);
+      if (support < p.lift - 0.05 && oversetGrip(p) < springForce(p) / springScale) {
+        p.state = "free";
+        p.passed = 0;
+        p.v = 0;
+        changed = true;
+        sound("drop", p.x, pinRest - p.lift);
+        p.dropped = 2;
+      }
+    }
+    if (!blocked(p) && p.state !== "over") {
+      // Driver spring and gravity. A set driver stays above the plug,
+      // leaving its key pin free to fall under gravity alone.
+      p.v -= dt * (p.state === "set" ? 800 : springForce(p));
+      p.lift += p.v * dt;
+      if (p.lift <= support) {
+        p.lift = support;
+        p.v = 0;
+      }
+    }
+    pinContact(p, previous);
+    if (p.passed && p.state === "free" && !held && p.lift < p.target - (notches(p)[0] || 0) - 1)
+      p.passed = 0;
+    if (tension < low || blocked(p)) continue;
+    if (p.lift > p.target + 6) {
+      // Only catch on an upward crossing, never while falling back.
+      if (p.lift <= previous || (!binding(p) && p.state !== "set") || !canWedge(p)) continue;
+      p.state = "over";
+      sound("over", p.x, pinRest - p.lift);
+      message("Overset · Lower the pick and ease tension gradually");
+      changed = true;
+    } else if (binding(p) && held && support >= p.lift) {
+      const cuts = notches(p);
+      const next = cuts[p.passed];
+      if (next !== undefined && p.lift >= p.target - next) {
+        p.passed++;
+        if (tension >= 30 || p.type === "Spool") {
+          p.state = "false";
+          sound(p.type === "Spool" ? "catch" : "notch", p.x, pinRest - p.lift);
+          message(catchHint(p));
+          changed = true;
+        } else {
+          sound("tick", p.x, pinRest - p.lift);
+          message("Serration " + p.passed + " / " + cuts.length);
+        }
+      } else if (p.lift >= p.target - 0.15 && p.passed === cuts.length) {
+        p.state = "set";
+        sound("set", p.x, pinRest - p.lift);
+        message("Pin " + (pins.indexOf(p) + 1) + " set · Release");
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    plug(0);
+    // A set, drop or overset supersedes an earlier probe result.
+    captions = captions.filter(
+      (c) =>
+        !c.kind.startsWith("probe") ||
+        pins.some((p) => p.x === c.at && (p.state === "set") === (c.kind === "probeSet")),
+    );
+    if (pins.every((p) => p.state === "set")) solve();
+    update();
+    gauge();
+  }
+}
+function dialog(title, body, button = "Back to lock") {
+  releaseKey();
+  held = false;
+  knob = 0;
+  $("content").innerHTML =
+    "<h2>" + title + "</h2>" + body + '<button class="primary">' + button + "</button>";
+  modal.showModal();
+  modal.querySelector("button").onclick = () => modal.close();
+}
+function pause() {
+  dialog(
+    "Paused",
+    "<p>" + label() + " · " + $("difficulty").value + " · " + format(elapsed) + "</p>",
+    "Resume",
+  );
+}
+$("pause").onclick = pause;
+window.onblur = () => {
+  releaseKey();
+  knob = 0;
+  held = false;
+  if (running && !won && !modal.open) pause();
+};
+$("historyBtn").onclick = () =>
+  dialog(
+    "History",
+    records.length
+      ? "<table>" +
+          records
+            .map(
+              (r) =>
+                "<tr><td>#" +
+                Number(r.number) +
+                (/^[EMH]-[A-Z0-9]{1,16}$/.test(r.seed) ? "<br><small>" + r.seed + "</small>" : "") +
+                "</td><td>" +
+                ["Easy", "Medium", "High"].find((d) => d === r.difficulty) +
+                "</td><td>" +
+                format(r.elapsed) +
+                "</td><td>" +
+                new Date(r.date).toLocaleDateString() +
+                "</td></tr>",
+            )
+            .join("") +
+          "</table>"
+      : "<p>Solved locks and times will appear here.</p>",
+  );
+$("help").onclick = () =>
+  dialog(
+    "How to play",
+    `
+<p>Move horizontally to aim and vertically to tilt. The dark line traces your pick. Contact reveals a small area around the tip or shaft, which fades after you move away. Hold to lift, then release on a clear click.</p>
+<p>To check a pin, briefly lift it with the hook and release. Listen for a double chime or a low knock. Holding too long can overset a pin.</p>
+<p>A light tap suggests a loose pin. A dull tuk suggests resistance. A clunk or rapid double tick means a false set. A thunk means an overset. Listen for a rattle when a pin drops. Muting sound shows these cues as text.</p>
+<p>Watch the wrench dial for rotation and counter-rotation. Turn on Debug to see the full cutaway, binding loads and pin types.</p>
+<p>Choose Top or Bottom to move the wrench. Switching pulls the pick out. Move over the lock to insert it again. Top limits lift near the first pin, while Bottom leaves less room to lower the shaft.</p>
+<p>Tap W / S or ↑ / ↓ for a 1% step. Hold to repeat. Hover over a bar on the tension gauge to preview its value. Click to move quickly toward it in 1% steps. The plug angle shows how far the wrench has turned. Several pins can share the load. Higher difficulties use tighter tolerances.</p>
+<p>Try 35–45% tension. At 80% the mechanism jams. To release an overset pin, lower the pick and ease tension one step at a time. Listen for a drop. Each pin has its own spring force and friction. Very low tension can drop all the pins.</p>
+<p>When a spool catches, keep lifting and ease to 27–32%. Watch the wrench turn back as the shoulder clears. A previously set pin may drop. Recheck it after setting the spool.</p>
+<p>For serrations, keep lifting and ease to 24–29%. Listen for ticks. If the pin stalls, raise tension gently or probe for a pin with stronger resistance.</p>
+<p>The cutaway shows the far side of the keyway. A side ward supports the tapered ends of the pins. The pick moves alongside the ward and a groove in the key clears it.</p>
+<p>Open keyways have room for all three picks. Narrow openings favor the shallow hook. In a stepped keyway, the medium hook can reach above the entrance ridge. A deeper hook also helps clear earlier pins. Switch hooks without losing progress.</p>
+<p>After unlocking, drag the key right or left to watch the pins follow its cuts. Push it all the way in to turn the plug.</p>
+<p>The timer starts on your first lift or tension change. Reset retries this lock. Changing difficulty generates a new one.</p>`,
+  );
+const brass = ["#744015", "#db9d40", "#ffe39a", "#e9b65b", "#b87829", "#794315"];
+const steel = ["#444b52", "#b2bac2", "#f9fbff", "#b4bdc6", "#767e88", "#34383e"];
+const mint = "#66e4bf";
+function grad(x, y, w, h, colors) {
+  const g = ctx.createLinearGradient(x, y, x + w, y + h);
+  colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v));
+  return g;
+}
+function box(x, y, w, h, r, fill, stroke) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+function line(points, color, width = 1) {
+  ctx.beginPath();
+  points.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+function text(str, x, y, color, size = 15) {
+  ctx.fillStyle = color;
+  ctx.font = "600 " + size + "px Arial";
+  ctx.textAlign = "center";
+  ctx.fillText(str, x, y);
+}
+function screw(x, y) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.64);
+  box(-12, -12, 24, 24, 12, "#58340f", "#f6d487");
+  box(-10, -10, 20, 20, 10, grad(-8, -9, 16, 18, brass.slice(1)), "#42270e");
+  box(-9, -2, 18, 4, 2, "#483117", "#dba64e");
+  ctx.restore();
+}
+const grain = document.createElement("canvas");
+grain.width = 600;
+grain.height = 350;
+const gc = grain.getContext("2d");
+for (let i = 0; i < 33000; i++) {
+  gc.fillStyle = Math.random() < 0.5 ? "#fff5cd17" : "#6128011f";
+  gc.fillRect(Math.random() * 600, Math.random() * 350, Math.random() * 8, 0.6);
+}
+function drawWards() {
+  if (way.top === roof) return;
+  // The upper lip is short, the lower guide runs along the blade.
+  box(245, way.top - 7, way.end - 245, 7, 2, grad(0, way.top - 7, 0, 7, brass), "#ffd786");
+  box(245, way.bottom, 553, 6, 2, grad(0, way.bottom, 0, 6, brass), "#e9b55e");
+}
+function housing(closed = false) {
+  ctx.save();
+  ctx.shadowColor = "#0009";
+  ctx.shadowBlur = 42;
+  ctx.shadowOffsetY = 20;
+  box(
+    245,
+    72,
+    610,
+    355,
+    24,
+    grad(245, 72, 0, 355, ["#fff1af", "#c58a38", "#94581e", "#572f0e"]),
+    "#38230f",
+  );
+  ctx.restore();
+  box(
+    248,
+    75,
+    604,
+    346,
+    21,
+    grad(248, 75, 0, 346, ["#ffdf89", "#cb8c37", "#edbc63", "#a8661f", "#e3aa50", "#f4c872"]),
+    "#ffe7a0",
+  );
+  box(
+    255,
+    82,
+    590,
+    332,
+    16,
+    grad(255, 82, 590, 170, ["#ad7028", "#edbd61", "#d8a34c", "#f0c675", "#c08a36", "#f6cd78"]),
+    "#986227",
+  );
+  ctx.drawImage(grain, 256, 83, 586, 329);
+  for (const a of [278, 822]) for (const b of [105, 404]) screw(a, b);
+  if (closed) return;
+  box(245, shear, 609, 4, 0, "#5c3818");
+  box(245, roof - 3, 557, keywayBottom - roof + 6, [0, 10, 10, 0], "#704218", "#ffe199");
+  box(
+    244,
+    roof,
+    555,
+    keywayBottom - roof,
+    [0, 8, 8, 0],
+    grad(0, roof, 0, keywayBottom - roof, ["#08090c", "#191d22", "#101216"]),
+  );
+  // The cutaway removes the near wall. Show the far ward behind the pins.
+  drawWards();
+  box(245, wardY, 553, 8, 1, grad(0, wardY, 0, 8, ["#ddbc7b", "#8d622d", "#513517"]));
+  line(
+    [
+      [797, wardY],
+      [890, wardY],
+    ],
+    "#dbb473",
+    1.3,
+  );
+  text("Side ward", 941, wardY + 5, "#dbb473", 16);
+  for (const p of pins) {
+    const a = p.x;
+    box(a - 28, 91, 56, roof - 91, [7, 7, 0, 0], "#704615", "#ffdf94");
+    box(
+      a - 25,
+      94,
+      50,
+      roof - 94,
+      [4, 4, 0, 0],
+      grad(a - 25, 0, 50, 0, ["#090b0e", "#27292a", "#151617", "#090b0d"]),
+    );
+    box(a - 27, 89, 54, 9, 2, grad(0, 89, 0, 9, brass.slice(1)), "#734615");
+  }
+}
+function drawPin(p, i, b) {
+  const a = p.x,
+    split = shear + p.target - p.lift,
+    base =
+      p.state === "set"
+        ? Math.min(shear, split) + (won ? ease(600, 850) * Math.max(0, split - shear) : 0)
+        : split;
+
+  if (debug && i === selected) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(a - 31, 84, 62, pinRest - 80, 9);
+    ctx.strokeStyle = mint;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+  const mark =
+    p.state === "set"
+      ? mint
+      : p.state !== "free" || p.dropped > 0
+        ? "#ff8b76"
+        : b === p
+          ? "#ffd17d"
+          : "#b8c0ca";
+  if (p === b || p.state !== "free" || p.dropped > 0)
+    box(a - 14, 28, 28, 28, 14, mark + "15", mark + "99");
+  text(String(i + 1), a, 47, mark, 16);
+  if (p.dropped > 0 && p.state === "free") text("Dropped", a, 69, mark, 12);
+  driver(p, a, base);
+  keyPin(a, split, split + pinRest - shear - p.target);
+  if (p.state === "set" && (!won || won < 800 || won >= 2450))
+    line(
+      [
+        [a - 20, shear],
+        [a + 20, shear],
+      ],
+      mint,
+      4,
+    );
+}
+function driver(p, a, base) {
+  const top = base - 54;
+  const pitch = (top - 99) / 6;
+  ctx.lineCap = "round";
+  for (let j = 0; j < 6; j++) {
+    const t = 99 + j * pitch;
+    line(
+      [
+        [a - 16, t],
+        [a + 16, t + pitch * 0.6],
+        [a - 16, t + pitch],
+      ],
+      "#050606",
+      5,
+    );
+    line(
+      [
+        [a - 16, t],
+        [a + 16, t + pitch * 0.6],
+      ],
+      "#767c80",
+      3.3,
+    );
+    line(
+      [
+        [a + 16, t + pitch * 0.6],
+        [a - 16, t + pitch],
+      ],
+      grad(a - 16, 0, 32, 0, steel),
+      3.7,
+    );
+  }
+  const metal = grad(a - 21, 0, 42, 0, steel);
+  box(a - 21, top, 42, 54, 4, metal, "#22252b");
+  line(
+    [
+      [a - 18, top + 1],
+      [a + 18, top + 1],
+    ],
+    "#fff9",
+    1.5,
+  );
+  if (p.type === "Spool") {
+    box(a - 22, top + 11, 44, 32, 1, "#101114");
+    box(a - 11, top + 11, 22, 32, 1, grad(a - 11, 0, 22, 0, steel));
+  } else if (p.type === "Serrated") {
+    for (const d of notches(p)) box(a - 21, base - d - 2, 42, 4, 1, "#42464a", "#979ca2");
+  }
+}
+function keyPin(a, split, bottom) {
+  ctx.beginPath();
+  ctx.moveTo(a - 21, split + 4);
+  ctx.quadraticCurveTo(a - 21, split, a - 17, split);
+  ctx.lineTo(a + 17, split);
+  ctx.quadraticCurveTo(a + 21, split, a + 21, split + 4);
+  ctx.lineTo(a + 21, bottom - 16);
+  ctx.lineTo(a + 9, bottom - 4);
+  ctx.quadraticCurveTo(a, bottom + 4, a - 9, bottom - 4);
+  ctx.lineTo(a - 21, bottom - 16);
+  ctx.closePath();
+  ctx.fillStyle = grad(a - 21, 0, 42, 0, brass);
+  ctx.fill();
+  ctx.strokeStyle = "#4d2e13";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  line(
+    [
+      [a - 17, split + 2],
+      [a + 17, split + 2],
+    ],
+    "#ffeba8",
+    1.5,
+  );
+}
+function pick() {
+  ctx.save();
+  if (won) ctx.translate(-clamp((won - 300) / 500, 0, 1) * 850, 0);
+  const points = [];
+  for (let a = -30; a < x; a += 2) points.push([a, surface(a, y) + 4]);
+  points.push([x, y + 4]);
+  line(points, "#08090c", 11);
+  line(points, "#818991", 8);
+  line(
+    points.map(([a, b]) => [a, b - 2]),
+    "#e4e9ec",
+    3,
+  );
+  const end = entry ? x - 78 : Math.min(192, x - 137);
+  ctx.translate(end, surface(end, y) + 4);
+  ctx.rotate(Math.atan(entry ? entry.slope : (y + depths[profile] - pivot) / (x - pivotX)));
+  box(
+    -360,
+    -16,
+    360,
+    32,
+    7,
+    grad(0, -16, 0, 32, ["#66737e", "#404954", "#303741", "#1b2028", "#101217"]),
+    "#080a0c",
+  );
+  for (let i = 36; i < 230; i += 7)
+    line(
+      [
+        [-i, -11],
+        [-i - 6, 11],
+      ],
+      "#14192299",
+      3,
+    );
+  box(-19, -15, 14, 30, 3, grad(0, -15, 0, 30, steel));
+  ctx.restore();
+  ctx.save();
+  ctx.translate(-270 * ease(420, 820), 0);
+  // Magnify rotation in this side projection while keeping the blade seated.
+  const turn = shownAngle * 0.055;
+  const elbow = (wrench.top + wrench.bottom) / 2;
+  const side = topWrench ? -1 : 1;
+  const handle = [
+    235 - 90 * Math.cos(turn) - side * 58 * Math.sin(turn),
+    elbow - 90 * Math.sin(turn) + side * 58 * Math.cos(turn),
+  ];
+  const width = wrench.bottom - wrench.top;
+  const arm = [handle, [235, elbow], [245, elbow]];
+  ctx.lineCap = "round";
+  line(arm, "#08080b", 19);
+  line(arm, "#737c85", 16);
+  line(arm.map(([a, b]) => [a, b - 5]), "#d6dbe0", 3);
+  box(232, wrench.top, wrench.end - 232, width, 3, grad(0, wrench.top, 0, width, steel), "#08080b");
+  ctx.restore();
+}
+// Pause the reveal clock while the full blade and the lock share the stage.
+const keyReady = 2200,
+  keyStroke = 570,
+  keyScale = 0.665,
+  keyLeft = 380;
+let keyTravel, keyDrag;
+function waitingForKey() {
+  return won === keyReady && keyTravel < keyStroke;
+}
+function keyOffset() {
+  return keyStroke - keyTravel;
+}
+function keyPointer(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (((e.clientX - r.left) * 1100) / r.width - keyLeft) / keyScale,
+    y: (((e.clientY - r.top) * 460) / r.height - 230) / keyScale + 230,
+  };
+}
+function overKey(e) {
+  const point = keyPointer(e);
+  const at = point.x + keyOffset();
+  const margin = 12;
+  return (
+    at >= 43 - margin && at <= 796 + margin &&
+    point.y >= (at < 228 ? 265 : roof) - margin && point.y <= 392 + margin
+  );
+}
+function dragKey(e) {
+  if (e.pointerId !== keyDrag.id) return;
+  keyTravel = clamp(keyDrag.travel + keyPointer(e).x - keyDrag.start, 0, keyStroke);
+  if (keyStroke - keyTravel < 1) keyTravel = keyStroke;
+  const edge = blade();
+  for (const p of pins) {
+    const at = p.x + keyOffset();
+    const i = edge.findIndex(([a]) => a >= at);
+    if (i < 1) {
+      p.lift = 0;
+      continue;
+    }
+    const [left, h] = edge[i - 1],
+      [right, k] = edge[i];
+    p.lift = Math.max(0, pinRest - (h + ((k - h) * (at - left)) / (right - left)));
+  }
+  if (keyTravel === keyStroke) {
+    releaseKey();
+    message("Unlocked in " + format(elapsed));
+  }
+}
+function releaseKey() {
+  if (!keyDrag) return;
+  keyDrag = null;
+  canvas.style.cursor = waitingForKey() ? "grab" : "default";
+}
+canvas.onlostpointercapture = releaseKey;
+// Both the key mesh and pin motion use this continuous bitting profile.
+function blade() {
+  const edge = [[239, roof + 7]];
+  for (const [i, p] of pins.entries()) {
+    const height = pinRest - p.target;
+    if (i === 0) {
+      edge.push([p.x - 11 - (height - roof - 7), roof + 7]);
+    } else {
+      // Meet the slopes from neighboring cuts, capped at the blade blank.
+      const [left, previous] = edge[edge.length - 1];
+      const right = p.x - 11;
+      const peak = Math.max(roof + 7, (previous + height - (right - left)) / 2);
+      edge.push([left + previous - peak, peak], [right - height + peak, peak]);
+    }
+    edge.push([p.x - 11, height], [p.x + 11, height]);
+  }
+  edge.push([796, 343]);
+  return edge;
+}
+function key() {
+  ctx.save();
+  ctx.globalAlpha *= ease(1650, keyReady);
+  ctx.translate(-keyOffset(), 0);
+  const edge = [
+    [75, 265],
+    [180, 265],
+    [213, 286],
+    [228, 286],
+    [228, roof + 7],
+    ...blade(),
+    [767, keywayBottom - 10],
+    [229, keywayBottom - 10],
+    [190, 392],
+    [75, 392],
+    [43, 362],
+    [43, 295],
+  ];
+  ctx.beginPath();
+  edge.forEach(([a, b]) => ctx.lineTo(a, b));
+  ctx.closePath();
+  ctx.moveTo(143, 328);
+  ctx.arc(120, 328, 23, 0, Math.PI * 2);
+  ctx.fillStyle = grad(0, 265, 0, 127, brass);
+  ctx.fill("evenodd");
+  ctx.strokeStyle = "#ffe192";
+  ctx.stroke();
+  const groove = way.bottom === keywayBottom ? 354 : way.bottom;
+  box(219, groove, 548, 6, 3, "#965e21", "#ffdf88");
+  if (way.top !== roof) box(220, way.top - 7, 545, 7, 2, "#a76725", "#ffdf88");
+  box(220, wardY, 545, 8, 2, "#b57b2f", "#ffdf88");
+  ctx.restore();
+}
+const turnEnd = 7100;
+function ease(start, end) {
+  const u = clamp((won - start) / (end - start), 0, 1);
+  return u * u * (3 - 2 * u);
+}
+function keyAngle() {
+  return 90 * (ease(3660, 4820) - ease(5760, 6630));
+}
+$("replay").onclick = () => {
+  won = 2920;
+  $("replay").hidden = true;
+};
+function frontView() {
+  const p = pins[0];
+  const degrees = keyAngle();
+  const center = 265,
+    radius = 138;
+  const seam = center - radius;
+  box(368, 17, 364, 408, 30, grad(368, 17, 364, 230, brass), "#ffd687");
+  box(377, 26, 346, 390, 23, grad(377, 26, 325, 265, ["#bd843b", "#f6d88c", "#b57720"]), "#875923");
+  ctx.drawImage(grain, 387, 33, 326, 370);
+  for (const a of [406, 694]) for (const b of [58, 385]) screw(a, b);
+  box(524, 31, 52, 101, 5, "#141619", "#896020");
+  ctx.save();
+  ctx.translate(550 - p.x, seam - shear);
+  driver(p, p.x, shear);
+  ctx.restore();
+  // A cross section normal to the key axis. Only the plug and the
+  // parts seated within its circular boundary share this transform.
+  ctx.save();
+  ctx.translate(550, center);
+  ctx.rotate((degrees * Math.PI) / 180);
+  box(
+    -radius,
+    -radius,
+    276,
+    276,
+    radius,
+    grad(-100, -100, 205, 205, ["#825018", "#e7ae56", "#a26925", "#ffdd8e"]),
+    "#5d350e",
+  );
+  ctx.save();
+  ctx.clip();
+  box(-25, -radius, 50, 207, 4, "#181819");
+  const bottom = pinRest - shear - p.target - radius;
+  keyPin(0, -radius, bottom);
+  box(
+    -18,
+    bottom,
+    36,
+    keywayBottom - 10 - shear - radius - bottom,
+    4,
+    grad(-18, 0, 36, 0, brass),
+    "#fce5a4",
+  );
+  const bladeTop = -radius + roof - shear;
+  for (const groove of [wardY, way.bottom === keywayBottom ? 354 : way.bottom])
+    box(5, bladeTop + groove - roof, 20, 6, 2, "#845116", "#ebbd72");
+  if (way.top !== roof) box(-25, bladeTop + way.top - 7 - roof, 17, 7, 2, "#845116", "#ebbd72");
+  box(-5, 99, 10, 26, 4, mint, "#194d40");
+  ctx.restore();
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = mint;
+  ctx.stroke();
+  ctx.restore();
+  const gold = "#ffda91";
+  text("FRONT SECTION   /   PIN 1", 193, 103, "#bec8d2", 15);
+  text("Stays fixed", 193, 175, gold, 23);
+  text("Housing, spring and driver", 193, 204, "#e3e7ed", 17);
+  line(
+    [
+      [320, 190],
+      [343, 190],
+      [392, 122],
+      [530, 92],
+    ],
+    gold,
+    1.8,
+  );
+  box(526, 88, 8, 8, 4, gold);
+  text("Shear line", 193, 324, mint, 18);
+  line(
+    [
+      [255, 318],
+      [339, 318],
+      [420, 311],
+    ],
+    mint,
+    2,
+  );
+  text("Turns with the key", 905, 175, mint, 22);
+  text("Plug and brass key pin", 905, 204, "#e3e7ed", 17);
+  const pinX = 550 + 100 * Math.sin((degrees * Math.PI) / 180);
+  const pinY = center - 100 * Math.cos((degrees * Math.PI) / 180);
+  line(
+    [
+      [786, 190],
+      [751, 190],
+      [pinX, pinY],
+    ],
+    mint,
+    1.8,
+  );
+  box(pinX - 4, pinY - 4, 8, 8, 4, mint);
+  text(Math.round(degrees) + "°", 905, 319, "#fff", 36);
+  text("Plug rotation", 905, 345, "#bec8d2", 16);
+}
+
+let debug = false,
+  selected = 0,
+  debugRows = [];
+$("debug").onclick = () => {
+  debug = !debug;
+  $("inspect").hidden = !debug;
+  $("progress").hidden = !debug;
+  $("debug").setAttribute("aria-pressed", debug);
+  message("");
+  feedbackUntil = 0;
+  if (debug) showParameters();
+};
+function showParameters() {
+  if (debugRows.length !== pins.length) {
+    $("pinGrid").innerHTML =
+      "<div><span>#</span><span>Driver</span><span>State</span><span>Lift / cut</span><span>Load</span></div>";
+    debugRows = pins.map((_, i) => {
+      const row = document.createElement("button");
+      row.innerHTML = "<span></span>".repeat(5);
+      row.onclick = () => {
+        selected = i;
+        showParameters();
+      };
+      $("pinGrid").append(row);
+      return row;
+    });
+  }
+  selected = Math.min(selected, pins.length - 1);
+  const number = (v) => v.toFixed(2);
+  const write = (el, value) => {
+    if (el.textContent !== value) el.textContent = value;
+  };
+  write(
+    $("summary"),
+    way.name + " · " + seed + " · " + tension + "% tension · " + number(angle) + "° plug",
+  );
+  pins.forEach((p, i) => {
+    const row = debugRows[i];
+    const state = binding(p) ? "binding" : p.state;
+    const values = [i + 1, p.type, state, Math.round(p.lift) + " / " + p.target, number(p.load)];
+    values.forEach((v, j) => write(row.children[j], String(v)));
+    row.classList.toggle("binding", binding(p));
+    row.setAttribute("aria-pressed", String(i === selected));
+  });
+  const p = pins[selected];
+  const detail =
+    "<b>Pin " +
+    (selected + 1) +
+    "</b> · Contact " +
+    number(p.gap) +
+    "° · Set release " +
+    number(p.retention) +
+    "°<br>Offset " +
+    number(p.offsetError * p.tolerance) +
+    "° · Diameter error " +
+    number(p.diameterError) +
+    "°<br>Spring " +
+    number(p.k) +
+    " · Friction " +
+    number(p.friction) +
+    " · Stiffness " +
+    number(p.stiffness) +
+    "<br>Tolerance " +
+    p.tolerance +
+    "° · Force " +
+    Math.round(p.pressure * 100) +
+    "% · Catches " +
+    p.passed +
+    " / " +
+    notches(p).length +
+    (p.state === "over"
+      ? "<br>Grip " + number(oversetGrip(p)) + " · Spring force " + number(springForce(p) / springScale)
+      : "");
+  if ($("details").innerHTML !== detail) $("details").innerHTML = detail;
+}
+
+// Bound the shaft and curved neck against the floor, lower ward or wrench.
+function lowerLimit() {
+  if (limitCache?.x === x && limitCache.profile === profile && limitCache.way === way)
+    return limitCache.limit;
+  let limit = Infinity,
+    at = x,
+    wall;
+  function floor(a) {
+    const onWrench = !topWrench && a <= wrench.end && wrench.top < way.bottom;
+    const bottom = onWrench ? wrench.top : way.bottom;
+    const base = surface(a, pivot);
+    const bound = pivot + ((bottom - 9.5 - base) * (x - pivotX)) / (a - pivotX);
+    if (bound < limit) {
+      limit = bound;
+      at = a;
+      wall = onWrench ? "wrench" : way.bottom < keywayBottom ? "ledge" : "floor";
+    }
+  }
+  for (let a = 245; a < x; a += 2) floor(a);
+  floor(x);
+  limitCache = { x, profile, way, limit, at, wall };
+  return limit;
+}
+// At an upward angle the lowest clearance is at the inner corner of
+// the upper ward or wrench. Include the pick radius around its rounded corner.
+function upperLimit() {
+  if (entranceTop === roof || !fits()) return minTip;
+  const at = Math.min(x, (topWrench ? wrench.end : way.end) + 4);
+  const target = pivot + ((entranceTop + 1.5 - surface(at, pivot)) * (x - pivotX)) / (at - pivotX);
+  return Math.max(minTip, target);
+}
+function wallContacts() {
+  const current = new Set();
+  function hit(id, at, h) {
+    current.add(id);
+    trace(id + Math.round(at / 32) + "/" + Math.round(h / 32), at, h);
+    if (!touchingWalls.has(id)) sound("rub", at, h);
+  }
+  if (entry) {
+    if (entry.stuck) hit("entry", 245, floorHeight);
+    if (y <= entranceTop + 1.51 && x >= 245) hit(topWrench ? "wrench" : "lip", 245, entranceTop);
+    touchingWalls = current;
+    return;
+  }
+  if (upperLimit() > minTip && y <= upperLimit() + 0.01) {
+    if (topWrench) hit("wrench", Math.min(x, wrench.end), wrench.bottom);
+    else hit("lip", way.end, way.top);
+  }
+  if (y <= minTip + 0.01) hit("roof", x, roof);
+  if (x >= 793.5) hit("back", 799, y + 4);
+  if (y >= lowerLimit() - 0.01) hit(limitCache.wall, limitCache.at, surface(limitCache.at, y) + 9.5);
+  touchingWalls = current;
+}
+
+function drawCaptions() {
+  if (entry?.stuck) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(245, floorHeight, 15, 0, Math.PI * 2);
+    ctx.strokeStyle = "#ffb965";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+  for (const c of captions) {
+    const age = (effectTime - c.time) / 1.15;
+    ctx.save();
+    ctx.globalAlpha = clamp(1.7 - age * 1.7, 0, 1);
+    const color =
+      c.kind === "set" || c.kind === "win"
+        ? mint
+        : ["catch", "notch", "over", "drop"].includes(c.kind)
+          ? "#ffbb86"
+          : "#f0f3f6";
+    const w = 24 + 10 * c.label.length;
+    const h = c.height - age * 34;
+    box(c.at - w / 2, h - 18, w, 26, 8, "#10151df5", color + "77");
+    text(c.label, c.at, h + 1, color, 16);
+    ctx.restore();
+  }
+}
+// Render just the underside of the key pins into the contact layer.
+// Driver shapes, pin states and chamber labels never enter this layer.
+const inside = document.createElement("canvas"),
+  mask = document.createElement("canvas");
+for (const c of [inside, mask]) {
+  c.width = 1140;
+  c.height = 380;
+}
+function contactLayer() {
+  if (!traces.size) return;
+  const m = mask.getContext("2d");
+  m.setTransform(2, 0, 0, 2, -490, -440);
+  m.clearRect(245, 220, 570, 190);
+  for (const t of traces.values()) {
+    const age = (effectTime - t.time) / 2.8;
+    const glow = m.createRadialGradient(t.at, t.h, 0, t.at, t.h, 54);
+    glow.addColorStop(0, "#000");
+    glow.addColorStop(0.52, "#000");
+    glow.addColorStop(1, "#0000");
+    m.globalAlpha = clamp(1 - age, 0, 1);
+    m.fillStyle = glow;
+    m.fillRect(t.at - 55, t.h - 55, 110, 110);
+  }
+  const main = ctx;
+  ctx = inside.getContext("2d");
+  ctx.save();
+  ctx.setTransform(2, 0, 0, 2, -490, -440);
+  ctx.clearRect(245, 220, 570, 190);
+  ctx.lineCap = ctx.lineJoin = "round";
+  box(
+    245,
+    roof,
+    554,
+    keywayBottom - roof,
+    [0, 8, 8, 0],
+    grad(0, roof, 0, 101, ["#050608", "#24272a", "#101216"]),
+    "#ffe0a2",
+  );
+  drawWards();
+  box(245, wardY, 553, 8, 1, grad(0, wardY, 0, 8, ["#ddbc7b", "#8d622d", "#513517"]));
+  for (const p of pins) {
+    box(p.x - 25, 220, 50, roof - 220, 0, "#101216");
+    keyPin(p.x, 202, pinRest - p.lift);
+  }
+  pick();
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.drawImage(mask, 245, 220, 570, 190);
+  ctx.restore();
+  ctx = main;
+  ctx.drawImage(inside, 245, 220, 570, 190);
+}
+function dial() {
+  const a = shownAngle;
+  const accent = mint;
+  ctx.save();
+  ctx.translate(973, 252);
+  text("WRENCH", 0, -96, "#acb8c2", 14);
+  box(-78, -78, 156, 156, 78, "#10141a", "#3b424d");
+  const rad = (v) => ((v * 30 - 120) * Math.PI) / 180;
+  const point = (v, r) => [Math.sin(rad(v)) * r, -Math.cos(rad(v)) * r];
+  for (let i = 0; i <= 32; i++)
+    line(
+      [point(i / 4, i % 4 ? 62 : 55), point(i / 4, 68)],
+      i / 4 <= a ? accent : "#48505b",
+      i % 4 ? 1 : 2.5,
+    );
+  for (let i = 0; i <= 8; i += 2) {
+    const [u, v] = point(i, 44);
+    text(i, u, v + 4, "#9ba7b6", 12);
+  }
+  line([[0, 0], point(a, 54)], accent, 3);
+  box(-6, -6, 12, 12, 6, accent);
+  text(a.toFixed(2) + "°", 0, 46, accent, 20);
+  ctx.restore();
+}
+function closedView() {
+  housing(true);
+  ctx.save();
+  ctx.lineCap = ctx.lineJoin = "round";
+  // Stamped lettering and fine engraved rules on the unbroken brass shell.
+  for (const dy of [1.5, 0]) {
+    const ink = dy ? "#ffe09c" : "#784819";
+    text("P I N P O I N T", 550, 182 + dy, ink, 24);
+    for (const a of [344, 660])
+      line(
+        [
+          [a, 173 + dy],
+          [a + 96, 173 + dy],
+        ],
+        ink,
+        1.3,
+      );
+    box(534, 125 + dy, 32, 28, 5, ink);
+    ctx.beginPath();
+    ctx.arc(550, 125 + dy, 10, Math.PI, 0);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+  }
+  for (let i = -1; i <= 1; i++)
+    box(548 + i * 7, 134 + Math.abs(i) * 2, 4, 12 - Math.abs(i) * 4, 2, "#f1bc64");
+  box(245, 277, 566, 117, [0, 14, 14, 0], "#61390130", "#ffdf97");
+  box(245, 279, 565, 113, [0, 13, 13, 0], "#311d090f", "#905c24");
+  box(244, roof, 12, keywayBottom - roof, 3, "#17130e", "#ffda86");
+  if (way.top !== roof) {
+    box(244, way.top - 7, 12, 7, 1, "#d69f52");
+    box(244, way.bottom, 12, 6, 1, "#d69f52");
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, 249, 460);
+  ctx.clip();
+  pick();
+  ctx.restore();
+  // Show the tools through the shell so the player can see the available clearance.
+  box(249, wrench.top, wrench.end - 249, wrench.bottom - wrench.top, 3, "#343c4877", "#fff2c780");
+  if (x > 249) {
+    const path = [];
+    for (let a = 249; a < x; a += 2) path.push([a, surface(a, y) + 4]);
+    path.push([x, y + 4]);
+    line(path, "#fff2c780", 9);
+    line(path, "#49321cac", 7);
+  }
+  contactLayer();
+  if (won) ctx.globalAlpha = coverOpacity();
+  dial();
+  ctx.restore();
+}
+
+// Blend a complete cutaway as one layer so the metal, shadows and pins
+// fade together without exposing the background between individual parts.
+let revealLayer;
+function cutaway() {
+  housing();
+  pins.forEach((p, i) => drawPin(p, i, !level && binding(p) ? p : null));
+  ctx.setLineDash([8, 6]);
+  line(
+    [
+      [211, shear],
+      [890, shear],
+    ],
+    "#78f6cf",
+    1.8,
+  );
+  ctx.setLineDash([]);
+  text("Shear line", 941, shear + 5, mint, 16);
+  if (won < 820) pick();
+  if (won >= 850) key();
+  if (waitingForKey() && !keyDrag) {
+    const a = Math.min(110, 370 - keyOffset());
+    line([[a - 90, 237], [a + 90, 237]], mint, 5);
+    for (const side of [-1, 1]) {
+      const end = a + side * 90;
+      line([[end - side * 18, 220], [end, 237], [end - side * 18, 254]], mint, 5);
+    }
+  }
+}
+
+function fadeInCutaway() {
+  if (!revealLayer) {
+    revealLayer = document.createElement("canvas");
+    revealLayer.width = canvas.width;
+    revealLayer.height = canvas.height;
+  }
+  const main = ctx;
+  ctx = revealLayer.getContext("2d");
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.lineJoin = "round";
+  ctx.clearRect(0, 0, 1100, 460);
+  cutaway();
+  ctx = main;
+  ctx.save();
+  ctx.globalAlpha = 1 - coverOpacity();
+  ctx.drawImage(revealLayer, 0, 0, 1100, 460);
+  ctx.restore();
+}
+
+let drawn = "";
+function render() {
+  const state = [
+    x,
+    y,
+    profile,
+    topWrench,
+    won,
+    keyTravel,
+    keyDrag?.id,
+    revealDelay,
+    entry?.stuck,
+    way.name,
+    traces.size || captions.length ? effectTime : 0,
+    debug,
+    selected,
+    angle,
+    shownAngle,
+    tension,
+    ...pins.flatMap((p) => [p.x, p.lift, p.state, p.target, p.gap, p.type, p.dropped > 0]),
+  ].join();
+  if (state === drawn) return;
+  drawn = state;
+  ctx.clearRect(0, 0, 1100, 460);
+  if (debug) showParameters();
+  $("range").textContent = "Plug " + (debug || won ? angle : shownAngle).toFixed(2) + "°";
+  const front = ease(2900, 3200) - ease(6800, turnEnd);
+  if (front === 1) {
+    frontView();
+    return;
+  }
+  ctx.save();
+  ctx.globalAlpha = 1 - front;
+  if (!debug && (!won || revealDelay > 0)) {
+    closedView();
+    if (won) fadeInCutaway();
+    drawCaptions();
+    ctx.restore();
+    return;
+  }
+  const zoom = ease(850, keyReady) - ease(keyReady, 2890);
+  const scale = 1 - (1 - keyScale) * zoom;
+  ctx.translate(keyLeft * zoom, 230 * (1 - scale));
+  ctx.scale(scale, scale);
+  cutaway();
+  drawCaptions();
+  ctx.restore();
+  if (front > 0) {
+    ctx.save();
+    ctx.globalAlpha = front;
+    frontView();
+    ctx.restore();
+  }
+}
+let last = performance.now();
+function frame(now) {
+  const frameStart = last;
+  let dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (!modal.open) {
+    if (running && !won) elapsed += now - frameStart;
+    while (dt > 0) {
+      const t = Math.min(dt, 1 / 180);
+      step(t);
+      shownAngle += (angle - shownAngle) * (1 - Math.exp(-22 * t));
+      if (Math.abs(angle - shownAngle) < 0.001) shownAngle = angle;
+      dt -= t;
+    }
+    const stalled =
+      held &&
+      pins.some((p) => p.state === "free" && p.passed && !binding(p) && contact(p, y) >= p.target - 0.3);
+    if (!won && touchingWalls.has("wrench") && !entry) {
+      $("feedback").textContent = topWrench
+        ? "Pick against top wrench · Try a deeper hook or switch to Bottom"
+        : "Pick against bottom wrench · Raise the pick or switch to Top";
+      feedbackUntil = 0;
+    } else if (!won && (entry || touchingWalls.has("lip"))) {
+      $("feedback").textContent = entry
+        ? entry.stuck
+          ? "Hook caught on the ridge · Try a shallower pick"
+          : fits() ? "Move over the lock to insert the pick" : "Move right to insert · Move up or down to angle"
+        : fits(profile + 1)
+          ? "Shaft against ward · Try a deeper hook or change depth"
+          : "Shaft against ward · Change insertion depth";
+      feedbackUntil = 0;
+    } else if (!won && (now > feedbackUntil || stalled)) {
+      const jam = pins.find((p) => p.state === "over" || p.state === "false");
+      const hint = !debug
+        ? ""
+        : tension >= high
+          ? "Pins locked up · Reduce tension"
+          : tension < 20
+            ? "Too loose · Increase tension"
+            : jam?.state === "over"
+              ? "Overset · Lower the pick and ease tension gradually"
+              : jam
+                ? catchHint(jam)
+                : tension < low
+                  ? "Increase tension to bind"
+                  : stalled
+                    ? "Pin unloaded · Hold and gently raise tension"
+                    : "";
+      if ($("feedback").textContent !== hint) $("feedback").textContent = hint;
+    }
+    if ($("time").textContent !== format(elapsed)) $("time").textContent = format(elapsed);
+    render();
+  }
+  requestAnimationFrame(frame);
+}
+generate();
+requestAnimationFrame(frame);
