@@ -19,14 +19,14 @@
         <span class="subtitle">Lock Picking Simulator</span>
         <div class="spacer"></div>
         <button
-          id="debug"
+          id="transparency"
           class="plain"
-          data-icon="debug"
-          aria-label="Debug"
+          data-icon="transparency"
+          aria-label="Transparency mode"
           aria-pressed="false"
           aria-controls="inspect"
         >
-          <span>Debug</span>
+          <span>Transparency mode</span>
         </button>
         <button id="historyBtn" class="plain" aria-label="History" data-icon="history">
           <span>History</span>
@@ -46,6 +46,9 @@
             <option>High</option>
           </select></label
         >
+        <label class="security" title="Start a new lock with or without spool and serrated pins">
+          <input type="checkbox" id="security" checked /> Security pins <span id="securityCount"></span>
+        </label>
         <div class="spacer"></div>
         <button id="seed" title="View or load a lock seed"></button>
         <div class="clock" data-icon="clock"><span id="time">00:00</span></div>
@@ -79,35 +82,66 @@
       <div class="panels">
         <section class="panel">
           <div class="heading">
-            <h2 data-icon="gauge">Tension</h2>
-            <strong id="percent"></strong>
-            <div class="spacer"></div>
-            <div id="wrench" role="group" aria-label="Wrench position in keyway">
-              <button id="top" aria-pressed="true" title="Tension at the top of the keyway">Top</button>
-              <button id="bottom" aria-pressed="false" title="Tension at the bottom of the keyway">Bottom</button>
-            </div>
-            <button id="down" aria-label="Decrease tension">S <span>↓</span></button
-            ><button id="up" aria-label="Increase tension">W <span>↑</span></button>
+            <h2 data-icon="pick">Lock pick</h2>
+            <span id="keyway"></span>
           </div>
-          <div id="gauge"></div>
-          <div class="scale">
-            <span>Loose</span><span id="range">Binding</span><span>Locked up</span>
+          <p>Choose a hook depth. Hold to lift a pin and drag up or down to adjust pressure.</p>
+          <div id="profiles" role="group" aria-label="Hook depth"></div>
+          <div class="setting">
+            <b>Pick pressure</b>
+            <strong id="strength"></strong>
+            <label id="loadMeter">Resistance <meter id="resistance" min="0" max="1" value="0"></meter></label>
           </div>
+          <div id="pressure" role="group" aria-label="Pick pressure"></div>
+          <div class="scale"><span>Light</span><span>Keys 1–5</span><span>Heavy</span></div>
         </section>
         <section class="panel">
           <div class="heading">
-            <h2 data-icon="pick">Pick profile</h2>
-            <span id="keyway"></span>
+            <h2 data-icon="gauge">Tension wrench</h2>
+            <span id="range"></span>
           </div>
-          <div id="profiles"></div>
+          <p>Choose where to seat the wrench in the keyway. Apply tension to turn the plug and hold pins in place.</p>
+          <div id="wrench" role="group" aria-label="Wrench position in keyway">
+            <button id="top" aria-pressed="true" title="Leaves more room below the pick">
+              <svg viewBox="0 0 100 32" aria-hidden="true">
+                <path d="M4 3H13V12H75L81 14H87V12H96V28H86V21H4Z"/>
+                <path class="detail" d="M10 5V11M7 5V11M86 24H95M86 27H95M34 14L31 19M40 14L37 19M46 14L43 19M52 14L49 19"/>
+              </svg>Top of keyway
+            </button>
+            <button id="bottom" aria-pressed="false" title="Leaves more room to lift the first pin">
+              <svg viewBox="0 0 100 32" aria-hidden="true">
+                <path d="M4 11H84Q88 11 88 15V29H95V14Q95 4 85 4H4Z"/>
+                <path class="detail" d="M6 9H85Q90 9 90 14V27"/>
+              </svg>Bottom of keyway
+            </button>
+          </div>
+          <div class="setting">
+            <b>Tension</b><strong id="percent"></strong>
+            <div class="spacer"></div>
+            <button id="down" aria-label="Decrease tension">Less <kbd>S</kbd></button>
+            <button id="up" aria-label="Increase tension">More <kbd>W</kbd></button>
+          </div>
+          <div id="gauge" title="Click to adjust tension"></div>
+          <div class="scale"><span>Loose</span><span>Click bars to adjust</span><span>Heavy</span></div>
         </section>
       </div>
       <footer>
-        <span data-icon="horizontal">Move to insert</span><span data-icon="vertical">Move to angle</span
-        ><span data-icon="mouse">Hold to lift</span><span><kbd>W</kbd><kbd>S</kbd> Adjust tension</span>
+        <span data-icon="horizontal">Move to insert</span><span data-icon="vertical">Move to angle</span>
+        <span data-icon="mouse">Hold to lift</span><span><kbd>↑</kbd><kbd>↓</kbd> Adjust tension</span>
       </footer>
     </main>
     <dialog id="modal"><div id="content"></div></dialog>
+    <dialog id="confirmClear" aria-labelledby="clearTitle">
+      <form method="dialog">
+        <h2 id="clearTitle">Clear history?</h2>
+        <p>This will permanently delete all solved locks and times saved in this browser.</p>
+        <p id="clearError" role="alert" hidden>Couldn’t clear saved history. Check browser storage permissions and try again.</p>
+        <div class="historyActions">
+          <button autofocus>Cancel</button>
+          <button type="button" class="danger" id="deleteHistory">Clear history</button>
+        </div>
+      </form>
+    </dialog>
     <script src="game.js"></script>
   </body>
 </html>

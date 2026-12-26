@@ -6,6 +6,7 @@ const elements = {};
 function element() {
   return {
     style: {},
+    children: Array.from({ length: 5 }, () => ({})),
     classList: { toggle() {} },
     append() {},
     setAttribute() {},
@@ -35,10 +36,49 @@ function exercise() {
   const advance = (n) => {
     while (n--) step(1 / 180);
   };
+  for (const [difficulty, prefix] of [..."EMH"].entries()) {
+    $("difficulty").selectedIndex = difficulty;
+    for (const suffix of ["", "-N"]) {
+      generate(prefix + "-1" + suffix);
+      assert.equal($("security").checked, !suffix);
+      assert.equal($("loadMeter").hidden, difficulty === 2);
+      assert.equal(traceLifetime, [2.8, 2.3, 2][difficulty]);
+      const count = pins.filter((p) => p.type !== "Standard").length;
+      const minimum = 1 + difficulty * 2;
+      assert.ok(suffix ? count === 0 : count === minimum || count === minimum + 1);
+    }
+    for (const wall of ["lip", "wrench", "entry"]) {
+      reset();
+      if (wall === "entry") withdrawPick();
+      else touchingWalls.add(wall);
+      updateHints(performance.now());
+      assert.equal(Boolean($("feedback").textContent), difficulty === 0, prefix + " " + wall);
+    }
+  }
   // A shallow hook under the rear pin also lifts pins with its shaft.
   $("difficulty").selectedIndex = 2;
   generate("H-4");
   muted = true;
+  canvas.onpointerdown({ clientX: 200, clientY: 130, pointerId: 1 });
+  const lockedAim = [x, aim];
+  const drag = (clientY) => move({ clientX: 400, clientY });
+  drag(110);
+  assert.equal(pressure, 3);
+  drag(105);
+  assert.equal(pressure, 4);
+  drag(10);
+  assert.equal(pressure, 5);
+  drag(34);
+  assert.equal(pressure, 4);
+  drag(54);
+  window.onkeydown({ key: "2", target: canvas });
+  drag(60);
+  assert.equal(pressure, 2);
+  drag(160);
+  assert.equal(pressure, 1);
+  assert.deepEqual([x, aim], lockedAim);
+  window.onpointerup();
+  reset();
   pips[49].onclick();
   window.onpointerup();
   assert.equal(tension, 25);
@@ -103,8 +143,8 @@ function exercise() {
   advance(120);
   assert.deepEqual(
     captions.filter((c) => c.kind.startsWith("probe")).map((c) => c.at),
-    [x],
-    "only the hook probes",
+    [],
+    "no diagnostic probes on High",
   );
   advance(480);
   for (const p of pins.slice(2)) {
@@ -122,20 +162,26 @@ function exercise() {
   tension = 40; // Start above the spool release range to catch a false set.
   x = pins[1].x;
   held = true;
-  advance(96);
+  advance(180);
   assert.equal(pins[1].state, "false");
   assert.ok(captions.some((c) => c.kind === "catch" && c.at === x));
   assert.equal($("feedback").textContent, "");
-  assert.equal(captions.filter((c) => c.kind === "probeUnset").length, 1);
+  assert.equal(captions.filter((c) => c.kind === "probeUnset").length, 0);
   tension = 28;
+  advance(400);
+  assert.ok(resistance > 0);
+  assert.equal(pins[1].state, "false", "waiting cannot substitute for force");
+  window.onkeydown({ key: "5", target: canvas });
+  assert.equal(pressure, 5);
   for (let n = 0; n < 300 && pins[1].state !== "set"; n++) advance(1);
   assert.equal(pins[1].state, "set");
   assert.ok(!captions.some((c) => c.kind.startsWith("probe")), "fresh set replaces the probe");
   held = false;
+  selectPressure(1);
   advance(240);
   held = true;
   advance(30);
-  assert.equal(captions.filter((c) => c.kind === "probeSet").length, 1);
+  assert.equal(captions.filter((c) => c.kind === "probeSet").length, 0);
   assert.equal(pins[1].state, "set");
   held = false;
   tension = 0;
@@ -143,20 +189,43 @@ function exercise() {
   held = true;
   advance(30);
   assert.ok(
-    captions.some((c) => c.kind === "probeUnset"),
-    "a dropped pin probes as unset",
+    !captions.some((c) => c.kind === "probeUnset"),
+    "dropping a pin does not enable diagnostics",
   );
   reset();
   tension = 90;
+  x = pins.find(binding).x;
   held = true;
   advance(100);
-  assert.equal(pins[0].lift, 0);
-  assert.ok(traces.has(pins[0]), "a jammed pin is still in contact");
+  assert.ok(pins.find(binding).lift < 1);
+  assert.ok(traces.has(pins.find(binding)), "a jammed pin is still in contact");
   reset();
   held = true;
   x = 793.5;
+  selectPressure(5);
   advance(240);
   assert.ok(touchingWalls.has("back") && touchingWalls.has("roof"));
+  assert.equal(resistance, 1);
+  held = false;
+  advance(1);
+  assert.equal(resistance, 0);
+  // Fractional frame times must not produce phantom stops during free
+  // travel or intermittent loss of pressure at the same pin limit.
+  const draw = render;
+  render = () => {};
+  for (const hz of [60, 90, 120, 144]) {
+    reset();
+    last = 0;
+    x = pins[2].x;
+    held = true;
+    selectPressure(5);
+    for (let i = 1; i <= 2 * hz; i++) {
+      frame((i * 1000) / hz);
+      if (i < hz / 4) assert.ok(resistance < 1, "moving freely at " + hz + " Hz");
+      if (i > hz * 1.5) assert.equal(resistance, 1, "steady stop at " + hz + " Hz");
+    }
+  }
+  render = draw;
   // Narrow lips reject both tall hooks, even when changing picks in place.
   generate("H-2");
   assert.equal(way.name, "Narrow");
@@ -217,7 +286,14 @@ function exercise() {
   // Two pins held by the same plug should release independently.
   $("difficulty").selectedIndex = 0;
   profile = 2;
-  generate("E-1");
+  generate("E-1-N");
+  x = pins[0].x;
+  held = true;
+  advance(40);
+  assert.ok(captions.some((c) => c.kind === "probeUnset" && c.at === x));
+  reset();
+  pressureButtons[4].onclick();
+  assert.equal(pressure, 5);
   tension = 60;
   for (const p of pins.slice(0, 2)) {
     x = p.x;
@@ -243,17 +319,41 @@ function exercise() {
   $("difficulty").selectedIndex = 1;
   profile = 0;
   generate("M-8");
-  tension = 26;
-  for (const i of [3, 1, 4, 2, 0, 5]) {
-    const p = pins[i];
+  message("Pin 1 set · Release");
+  assert.equal($("feedback").textContent, "");
+  assert.equal(pressure, 3);
+  $("transparency").onclick();
+  $("transparency").onclick();
+  assert.ok(!transparency && usedTransparency);
+  tension = 24;
+  for (const p of [...pins].sort((a, b) => a.gap - b.gap)) {
     x = p.x;
     held = true;
-    for (let n = 0; n < 620 && p.state !== "set"; n++) advance(1);
+    for (let n = 0; n < 620 && p.state !== "set"; n++) {
+      selectPressure(p.state === "false" ? 5 : 4);
+      advance(1);
+    }
     held = false;
     advance(75);
     assert.equal(p.state, "set");
   }
   assert.ok(won);
+  assert.ok(!captions.some((c) => c.kind.startsWith("probe")));
+  assert.equal(records[0].usedTransparency, true);
+  reset();
+  assert.equal(usedTransparency, false);
+  $("difficulty").selectedIndex = 2;
+  generate("H-SIM58");
+  assert.ok(pins[0].target > 0 && pins[0].target < 10);
+  generate("H-SIM97");
+  assert.equal(pins[0].target, 0);
+  for (const p of pins.slice(1)) p.gap = 7;
+  tension = 100;
+  advance(2);
+  assert.equal(pins[0].state, "set", "zero-lift key pin sets without a lift");
+  tension = 0;
+  advance(2);
+  assert.equal(pins[0].state, "free");
   let counterRotation = false,
     dropped = false,
     shared = false;
@@ -282,7 +382,8 @@ function exercise() {
       held = true;
       const before = pins.filter((q) => q.state === "set");
       for (let j = 0; j < 620 && p.state !== "set"; j++) {
-        if (p.state === "false") tension = 28;
+        selectPressure(p.state === "false" ? 5 : 4);
+        if (p.state === "false") tension = p.type === "Spool" ? 28 : Math.floor(grooveTorque(p) - 1);
         else if (p.passed && p.lift > p.target - 0.3 && !binding(p)) tension = Math.min(60, tension + 1);
         const previous = angle;
         advance(1);
@@ -350,7 +451,71 @@ function exercise() {
   assert.ok(counterRotation, "spool pressure should turn the plug back");
   assert.ok(dropped, "clearing a spool should sometimes release a set pin");
 }
-vm.runInNewContext(
-  fs.readFileSync(__dirname + "/game.js", "utf8") + "\n(" + exercise.toString() + ")()",
-  context,
-);
+function simulate(count) {
+  muted = true;
+  const results = {};
+  const misses = [];
+  function advance(n) {
+    for (let i = 0; i < n && !won; i++) step(1 / 180);
+  }
+  for (const [difficulty, prefix] of [..."EMH"].entries()) {
+    $("difficulty").selectedIndex = difficulty;
+    for (let i = 0; i < count * 2; i++) {
+      const standard = i >= count;
+      const code = prefix + "-SIM" + (i % count) + (standard ? "-N" : "");
+      topWrench = true;
+      generate(code);
+      const drivers = pins.filter((p) => p.type !== "Standard").length;
+      const minimum = 1 + difficulty * 2;
+      assert.ok(standard ? drivers === 0 : drivers === minimum || drivers === minimum + 1, code);
+      profile = depths.findLastIndex((_, j) => fits(j));
+      for (let attempt = 0; attempt < 6; attempt++) {
+        topWrench = attempt % 2 === 0;
+        seatWrench();
+        reset();
+        for (let turn = 0; turn < 18 && !won; turn++) {
+          tension = attempt < 2 ? 35 : Math.ceil(plugFriction + (attempt < 4 ? 9 : 7));
+          advance(2);
+          const options = pins.filter(binding).sort((a, b) => b.load - a.load);
+          if (!options.length) break;
+          const pin = options[0];
+          x = pin.x;
+          held = true;
+          for (let j = 0; j < 460 && pin.state !== "set"; j++) {
+            pressure = pin.state === "false" ? 5 : 4;
+            if (pin.state === "false")
+              tension = pin.type === "Spool" ? 28 : Math.floor(grooveTorque(pin) - 1);
+            else if (pin.passed && !binding(pin) && pin.lift >= pin.target - 0.3)
+              tension = Math.min(60, tension + 1);
+            advance(1);
+          }
+          held = false;
+          advance(72);
+          if (pin.state !== "set" || pins.some((p) => p.state === "over")) break;
+        }
+        if (won) break;
+      }
+      for (const group of [standard ? prefix + "-N" : prefix, way.name, pins[0].target === 0 ? "zero" : pins[0].target < 10 ? "low" : "regular"]) {
+        const row = results[group] ??= { solved: 0, tried: 0 };
+        row.tried++;
+        if (won) row.solved++;
+      }
+      if (!won) misses.push(code);
+    }
+  }
+  console.table(results);
+  if (misses.length) console.log("Unresolved seeds", misses.join(", "));
+}
+
+const game = fs.readFileSync(__dirname + "/game.js", "utf8");
+if (process.argv[2] === "--simulate") {
+  // Execute the local game with the same DOM stubs in the main Node realm
+  // to avoid VM global lookup overhead during large seed sweeps.
+  const count = Number(process.argv[3] || 100);
+  assert.ok(Number.isSafeInteger(count) && count > 0);
+  new Function(...Object.keys(context), "count", game + "\n(" + simulate.toString() + ")(count)")(
+    ...Object.values(context), count,
+  );
+} else {
+  vm.runInNewContext(game + "\n(" + exercise.toString() + ")()", context);
+}

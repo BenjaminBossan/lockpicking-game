@@ -224,7 +224,6 @@ canvas {
 }
 .heading {
   height: 28px;
-  margin-bottom: 16px;
 }
 h2 {
   font-size: 17px;
@@ -237,7 +236,6 @@ h2 svg {
 strong {
   font: 600 16px monospace;
 }
-.heading button,
 kbd {
   font: 600 12px monospace;
   background: #23272f;
@@ -248,40 +246,30 @@ kbd {
   height: 27px;
   touch-action: none;
 }
-.heading button span {
-  font-size: 16px;
-  color: #abb4c1;
-}
 #wrench {
   display: flex;
 }
-#wrench button {
-  font-family: inherit;
-  touch-action: manipulation;
+#wrench svg {
+  width: 96px;
+  max-width: 90%;
+  height: 28px;
+  fill: currentColor;
 }
-#wrench button:first-child {
-  border-radius: 6px 0 0 6px;
-}
-#wrench button:last-child {
-  border-radius: 0 6px 6px 0;
-}
-#wrench button[aria-pressed="true"] {
-  color: var(--mint);
-  background: #19302f;
-  border-color: var(--mint);
-}
-#wrench button:hover {
-  border-color: var(--mint);
+#wrench .detail {
+  stroke: #171a20;
+  stroke-width: 1.5;
+  fill: none;
 }
 #gauge {
   position: relative;
   gap: 0;
-  margin: 23px -1.5px 11px;
+  margin: 0 -1.5px 8px;
+  height: 32px;
   cursor: pointer;
 }
 #gauge i {
   position: relative;
-  height: 17px;
+  height: 100%;
   flex: 1;
   border-inline: 1.5px solid transparent;
   background: #353b45 padding-box;
@@ -318,11 +306,13 @@ footer {
 .scale span:last-child {
   text-align: right;
 }
-#profiles {
-  gap: 10px;
+#wrench, #profiles {
+  gap: 8px;
 }
-#profiles button {
+#wrench button, #profiles button {
   flex: 1;
+  padding: 0 3px;
+  min-width: 0;
   flex-direction: column;
   gap: 5px;
   height: 62px;
@@ -330,10 +320,10 @@ footer {
   color: #bcc4ce;
   background: #1f232b;
 }
-#profiles button:hover {
+#wrench button:hover, #profiles button:hover {
   border-color: #9099a7;
 }
-#profiles button.active {
+#wrench button[aria-pressed=true], #profiles button.active {
   border-color: var(--mint);
   color: var(--mint);
   background: #19302f;
@@ -423,20 +413,6 @@ td {
   }
   button {
     padding: 0 8px;
-  }
-}
-@media (max-width: 510px), (min-width: 801px) and (max-width: 1020px) {
-  .heading:has(#wrench) {
-    flex-wrap: wrap;
-    height: auto;
-    gap: 6px;
-  }
-  #wrench {
-    order: 1;
-    flex-basis: 100%;
-  }
-  #wrench button {
-    flex: 1;
   }
 }
 @media (max-width: 510px) {
@@ -529,7 +505,7 @@ td {
 [hidden] {
   display: none !important;
 }
-#debug[aria-pressed="true"] {
+#transparency[aria-pressed="true"] {
   color: var(--mint);
   background: #19332f;
 }
@@ -613,7 +589,7 @@ td {
   }
 }
 @media (max-width: 800px) {
-  #debug span {
+  #transparency span {
     display: none;
   }
   #replay {
@@ -644,4 +620,118 @@ td {
 }
 #keyway.obstructed {
   color: #efc16c;
+}
+.panel p {
+  margin: 5px 0 14px;
+  min-height: 2.8em;
+  color: #b6bfcd;
+  font-size: 14px;
+  line-height: 1.4;
+}
+#range {
+  margin-left: auto;
+  font: 13px monospace;
+  color: var(--grey);
+}
+.setting, #loadMeter, #pressure, .security {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.setting {
+  margin: 16px 0 10px;
+  min-height: 30px;
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+.setting button {
+  height: 30px;
+  font-size: 13px;
+  padding: 0 7px;
+  gap: 5px;
+  touch-action: none;
+}
+#loadMeter {
+  margin-left: auto;
+  color: var(--grey);
+  font-size: 13px;
+}
+#pressure {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+#pressure button {
+  flex: 1;
+  height: 32px;
+  background: #23272f;
+  border: 1px solid #393f49;
+}
+.security {
+  cursor: pointer;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.security input {
+  accent-color: var(--mint);
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+}
+#securityCount {
+  color: var(--grey);
+}
+@media (max-width: 1000px) {
+  .toolbar { flex-wrap: wrap; }
+  .security { order: 3; flex-basis: 100%; }
+}
+@media (max-width: 440px) {
+  .setting { gap: 5px; }
+  .setting button { padding: 0 4px; }
+  #loadMeter { margin-left: 0; flex-basis: 100%; }
+  #loadMeter meter { flex: 1; }
+  #profiles svg { width: 90%; }
+}
+#pressure button[aria-pressed=true] {
+  background: var(--mint);
+  color: #101619;
+}
+#strength, summary {
+  color: var(--mint);
+}
+#resistance {
+  height: 18px;
+  width: min(10vw, 115px);
+}
+dialog details {
+  border-top: 1px solid #393f49;
+  padding: 12px 0;
+}
+dialog summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+tr.assisted { opacity: 0.72; }
+.historyActions {
+  display: flex;
+  gap: 12px;
+}
+button.danger {
+  color: #ffaba2;
+  border-color: #844d4b;
+}
+button.danger:hover {
+  background: #482b30;
+}
+
+@media (min-width: 801px) and (max-height: 960px) {
+  nav { height: 56px; }
+  .toolbar { margin: 12px 0; }
+  .panels { margin-top: 12px; }
+  .panel { padding: 12px 16px; }
+  .panel p { margin: 3px 0 9px; }
+  .setting { margin: 10px 0 6px; }
+  .stage canvas {
+    width: min(100%, max(725px, (100vh - 420px) * 2.39));
+    margin: auto;
+  }
 }

@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const paths = {
-  debug: "M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-7 0v6",
+  transparency: "M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-7 0v6",
   history: "M3 11a9 9 0 1 1 2 7M3 4v7h6M12 7v5l3 2",
   sound: "M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8M19 5q7 7 0 14",
   mute: "M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6",
@@ -143,17 +143,52 @@ function restTip() {
 // Angle in degrees. Torque, contact stiffness and friction use game units.
 let angle = 0,
   shownAngle = 0;
-const low = 24,
-  high = 80;
+const forces = [11, 19, 32, 48, 68];
+const strengths = ["Featherlight", "Light", "Moderate", "Firm", "Heavy"];
+let pressure = 3, resistance = 0, plugFriction;
+const pressureStepPixels = 24;
+let lastPointerY, pressureTravel = 0;
+const pressureButtons = strengths.map((name, i) => {
+  const button = document.createElement("button");
+  button.textContent = i + 1;
+  button.title = name;
+  button.onclick = () => selectPressure(i + 1);
+  $("pressure").append(button);
+  return button;
+});
+function selectPressure(value) {
+  pressureTravel = 0;
+  pressure = value;
+  $("strength").textContent = strengths[value - 1];
+  pressureButtons.forEach((button, i) => button.setAttribute("aria-pressed", i + 1 === value));
+}
 function binding(p) {
-  return p.state === "free" && p.load > 0.85 && tension >= low && tension < high;
+  return p.state === "free" && p.load * p.friction > 0.85 * p.k;
+}
+// Force at the hook in game units. Loose key pins travel without spring load
+// until the seam. The small extra travel there gives time to feel the stop.
+function liftResistance(p) {
+  if (p.state === "set") {
+    if (p.lift < p.target - 0.25) return 1;
+    const grip = contactLoad(p, equilibrium(p)) * p.friction;
+    if (grip < springForce(p) / springScale) return 1 + grip;
+    return (35 + (2 - level) * 4 + tension * 0.12) * p.friction;
+  }
+  if (p.state === "false") return Infinity;
+  return springForce(p) / springScale + p.load * p.friction;
+}
+function grooveTorque(p) {
+  return plugFriction + p.gap + 9 * p.friction * p.k;
 }
 function plug(dt) {
   for (const p of pins) {
     const caught = p.state === "false";
     const shoulder = caught && p.type === "Spool";
-    const pushing = shoulder && held && contact(p, y) >= p.lift - 0.2 && tension < high;
-    p.pressure = pushing ? Math.min(1, p.pressure + (dt * 1.65) / p.k) : 0;
+    const pushing = shoulder && held && contact(p, y) >= p.lift - 0.2;
+    // Time only smooths the response. Waiting cannot exceed the force ceiling.
+    const available = forces[pressure - 1] - (26 + 9 * p.k) * p.friction;
+    const ceiling = pushing ? clamp(available / 13, 0, 1.8) : 0;
+    p.pressure = pushing ? Math.min(ceiling, p.pressure + dt * 3 / p.k) : 0;
     // The narrower waist admits extra plug travel. Pushing against
     // the shoulder adds a restoring torque as the pin widens again.
     p.stop = p.gap + (caught ? (shoulder ? 0.85 : 0.14) : 0);
@@ -171,7 +206,7 @@ function equilibrium(candidate = null) {
     right = 8;
   for (let i = 0; i < 16; i++) {
     const a = (left + right) / 2;
-    let torque = 16 + a;
+    let torque = plugFriction + a;
     for (const p of pins) {
       if (p.state === "set" && p !== candidate) continue;
       torque += contactLoad(p, a);
@@ -226,6 +261,11 @@ let captions = [],
   touchingWalls = new Set(),
   effectTime = 0;
 function sound(kind, at = x, height = y) {
+  // On High the same impact can come from several different transitions.
+  if (level === 2) {
+    if (kind === "over") kind = "bind";
+    if (kind === "notch" || kind === "set") kind = resistance > 0.25 ? "set" : "tick";
+  }
   const [label, ...tones] = cues[kind];
   const silent = muted || !audio || audio.state !== "running";
   const probe = kind === "probeSet" || kind === "probeUnset";
@@ -286,7 +326,7 @@ function probePin(p, previous) {
     p.probed = false;
     return;
   }
-  if (p.probed || !p.touching || Math.abs(p.x - x) > reach || tension >= high) return;
+  if (level !== 0 || p.probed || !p.touching || Math.abs(p.x - x) > reach) return;
   if (p.lift <= previous && p.state !== "false" && p.state !== "over") return;
   p.probed = true;
   const kind = p.state === "set" ? "probeSet" : "probeUnset";
@@ -332,7 +372,7 @@ function label() {
   return "Lock " + String(number).padStart(2, "0");
 }
 function message(text) {
-  if (!debug && !won) text = "";
+  if (!won && level > 0) text = "";
   $("feedback").textContent = text;
   feedbackUntil = performance.now() + 1650;
 }
@@ -359,7 +399,7 @@ const pips = Array.from({ length: 50 }, (_, i) => {
 });
 function gauge() {
   $("percent").textContent = tension + "%";
-  const color = tension >= high ? "#ff9576" : tension < low ? "#ecc06a" : "#66e4bf";
+  const color = "hsl(" + (155 - 135 * (tension / 100) ** 2) + " 66% 64%)";
   pips.forEach((pip, i) => {
     pip.style.backgroundColor = i * 2 < tension ? color : "";
   });
@@ -371,6 +411,9 @@ function reset() {
   effectTime = 0;
   $("replay").hidden = true;
   canvas.style.cursor = "crosshair";
+  usedTransparency = transparency;
+  selectPressure(3);
+  resistance = 0;
   tension = 25;
   tensionTarget = null;
   $("gauge").style.pointerEvents = "";
@@ -421,9 +464,16 @@ function seededRandom(code) {
     return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
   };
 }
+let traceLifetime;
 function generate(code) {
   level = $("difficulty").selectedIndex;
+  traceLifetime = [2.8, 2.3, 2][level];
+  $("loadMeter").hidden = level === 2;
   const prefix = "EMH"[level] + "-";
+  if (code) $("security").checked = !code.endsWith("-N");
+  const enabled = $("security").checked;
+  const minimum = 1 + level * 2;
+  $("securityCount").textContent = enabled ? minimum + "–" + (minimum + 1) : "Off";
   const previous = seed;
   do {
     seed =
@@ -432,15 +482,16 @@ function generate(code) {
         Math.floor(Math.random() * 36 ** 6)
           .toString(36)
           .toUpperCase()
-          .padStart(6, "0");
+          .padStart(6, "0") + (enabled ? "" : "-N");
   } while (!code && seed === previous);
   $("seed").textContent = "Seed " + seed;
-  const random = seededRandom(seed);
+  const layout = seed.replace(/-N$/, "");
+  const random = seededRandom(layout);
+  plugFriction = 14 + 4 * seededRandom("drag-" + layout)();
   $("difficulty").previousElementSibling.style.color = ["", "#efc16c", "#ff926e"][level];
   const n = level ? 6 : 5,
-    security = [0, 1, 5][level] + (level ? Math.floor(random() * 2) : 0);
-  // Use one chamber as the machining datum. Keep the existing random
-  // stream for the cuts, driver types and springs of previously shared seeds.
+    security = enabled ? minimum + Math.floor(random() * 2) : 0;
+  // Use one chamber as the machining datum.
   const offsets = Array.from({ length: n }, (_, i) => (i ? random() - 0.5 : 0));
   const offset = Math.floor(random() * n);
   pins = offsets.map((offsetError, i) => ({
@@ -458,6 +509,19 @@ function generate(code) {
     [pins[i].target, pins[j].target] = [pins[j].target, pins[i].target];
   }
   for (const p of pins) if (p.type === "Serrated") p.target = Math.max(24, p.target);
+  // Separate stream keeps the other cuts and keyway stable for shared seeds.
+  const first = seededRandom("first-" + layout);
+  if (first() < [0, 0.1, 0.25][level]) {
+    pins[0].target = first() < 0.6 ? 0 : 2 + Math.floor(first() * 5);
+    // A very short lift cannot expose a groove. Move its driver to a
+    // standard chamber when possible. A six-security lock then has five.
+    const spare = pins.slice(1).find((p) => p.type === "Standard");
+    if (spare && pins[0].type !== "Standard") {
+      spare.type = pins[0].type;
+      if (spare.type === "Serrated") spare.target = Math.max(24, spare.target);
+    }
+    pins[0].type = "Standard";
+  }
   const tolerance = [4.8, 3.2, 1.9][level];
   for (const p of pins) {
     const diameterError = (random() - 0.5) * tolerance * 0.32;
@@ -470,7 +534,7 @@ function generate(code) {
     p.retention = p.gap - 0.12 - random() * 0.2;
   }
   // Keep the original pin stream independent of the ward geometry.
-  const roll = seededRandom("keyway-" + seed)();
+  const roll = seededRandom("keyway-" + layout)();
   way = keyways[roll < [0.12, 0.24, 0.3][level] ? 1 : roll < [0.3, 0.56, 0.68][level] ? 2 : 0];
   seatWrench();
   reset();
@@ -482,16 +546,16 @@ function next() {
 $("seed").onclick = () => {
   dialog(
     "Lock seed",
-    `<p>Share this code to replay the same lock. E, M and H select the difficulty. Enter a number or letters without a prefix to use the current difficulty.</p>
-  <input id="code" aria-label="Lock seed" maxlength="18" value="${seed}" spellcheck="false">
+    `<p>Share this code to replay the same lock. E, M and H select the difficulty. A trailing -N means no security pins. Without a prefix, the current difficulty is used.</p>
+  <input id="code" aria-label="Lock seed" maxlength="20" value="${seed}" spellcheck="false">
   <small id="error" role="alert"></small>`,
     "Load lock",
   );
   const input = $("code");
   const load = () => {
-    const match = /^(?:([EMH])-)?([A-Z0-9]{1,16})$/.exec(input.value.trim().toUpperCase());
+    const match = /^(?:([EMH])-)?([A-Z0-9]{1,16}(?:-N)?)$/.exec(input.value.trim().toUpperCase());
     if (!match) {
-      $("error").textContent = "Use 1–16 letters or digits, optionally prefixed by E-, M- or H-.";
+      $("error").textContent = "Use 1–16 letters or digits, optionally prefixed by E-, M- or H- and ending in -N.";
       return;
     }
     const difficulty = match[1] || "EMH"[level];
@@ -510,6 +574,7 @@ $("seed").onclick = () => {
   input.select();
 };
 $("newLock").onclick = next;
+$("security").onchange = next;
 $("reset").onclick = reset;
 for (const side of ["top", "bottom"]) {
   $(side).onclick = () => {
@@ -571,6 +636,7 @@ for (const [id, d] of [
 const keys = { w: 1, arrowup: 1, s: -1, arrowdown: -1 };
 window.onkeydown = (e) => {
   if (modal.open || e.target.tagName === "SELECT") return;
+  if (/^[1-5]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) selectPressure(Number(e.key));
   if (e.key === "Escape") pause();
   let d = keys[e.key.toLowerCase()];
   if (d) {
@@ -595,7 +661,20 @@ $("difficulty").onchange = () => {
   $("difficulty").blur();
 };
 function move(e) {
-  if (modal.open || held) return;
+  if (modal.open) return;
+  if (held) {
+    // Accumulate small movements and discard excess travel at either limit
+    // so reversing direction works immediately after a long drag.
+    const travel = pressureTravel + lastPointerY - e.clientY;
+    lastPointerY = e.clientY;
+    const steps = Math.trunc(travel / pressureStepPixels);
+    const next = clamp(pressure + steps, 1, 5);
+    if (next !== pressure) selectPressure(next);
+    pressureTravel = (next === 5 && travel > 0) || (next === 1 && travel < 0)
+      ? 0
+      : travel % pressureStepPixels;
+    return;
+  }
   if (won) {
     if (keyDrag) dragKey(e);
     else if (waitingForKey()) canvas.style.cursor = overKey(e) ? "grab" : "default";
@@ -632,6 +711,8 @@ canvas.onpointerdown = (e) => {
   }
   move(e);
   canvas.setPointerCapture(e.pointerId);
+  lastPointerY = e.clientY;
+  pressureTravel = 0;
   for (const p of pins) p.probed = false;
   held = true;
   if (!entry) running = true;
@@ -653,7 +734,7 @@ function solve() {
   revealDelay = revealDuration;
   held = false;
   knob = 0;
-  records.unshift({ number, seed, difficulty: $("difficulty").value, elapsed, date: Date.now() });
+  records.unshift({ number, seed, difficulty: $("difficulty").value, elapsed, usedTransparency, date: Date.now() });
   try {
     localStorage.pinpoint = JSON.stringify(records);
   } catch {}
@@ -702,14 +783,15 @@ function contact(p, tip, locate = false) {
 }
 function catchHint(p) {
   return p.type === "Spool"
-    ? "Spool caught · Keep lifting and ease to 27–32%"
-    : "Serration caught · Keep lifting and ease to 24–29%";
+    ? "Spool caught · Increase pressure and ease tension"
+    : "Serration caught · Keep lifting and ease tension";
 }
 function step(dt) {
   effectTime += dt;
-  for (const [id, t] of traces) if (effectTime - t.time >= 2.8) traces.delete(id);
+  for (const [id, t] of traces) if (effectTime - t.time >= traceLifetime) traces.delete(id);
   while (captions.length && effectTime - captions[0].time > 1.15) captions.shift();
   if (won) {
+    resistance = 0;
     if (revealDelay > 0) {
       revealDelay = Math.max(0, revealDelay - dt);
       return;
@@ -753,22 +835,26 @@ function step(dt) {
   }
 
   plug(dt);
-  const locked = tension >= high;
-  const blocked = (p) => locked || p.state === "false";
+  const blocked = (p) => p.state === "false";
   let changed = false;
   const dropped = [];
   for (const p of pins) {
     p.dropped = Math.max(0, p.dropped - dt);
+    if (p.target === 0 && p.state === "free" && p.lift < 0.15 && angle >= p.gap) {
+      p.state = "set";
+      changed = true;
+    }
     const spool = p.type === "Spool" && p.state === "false";
-    const cleared = spool && p.pressure > 0.25 && angle <= p.gap + 0.08 && tension >= low;
+    const cleared = spool && p.pressure > 0 && angle <= p.gap + 0.08 && tension > plugFriction + p.gap;
     const lost = p.state === "set" && angle < p.retention;
-    const released = p.state === "false" && (cleared || tension < (spool ? 24 : 30));
+    const loose = tension <= plugFriction + p.gap;
+    const released = p.state === "false" && (cleared || loose || (!spool && tension < grooveTorque(p)));
     if (lost || released) {
       if (lost) {
         p.dropped = 2;
         dropped.push(pins.indexOf(p) + 1);
       }
-      if (lost || tension < low) p.passed = 0;
+      if (lost || loose) p.passed = 0;
       p.state = "free";
       p.pressure = 0;
       changed = true;
@@ -777,35 +863,49 @@ function step(dt) {
         sound("release", p.x, pinRest - p.lift);
       }
     }
-    if (tension < low) p.passed = 0;
+    if (loose) p.passed = 0;
   }
   if (changed) plug(0);
   if (dropped.length) {
     for (const n of dropped) sound("drop", pins[n - 1].x, pinRest);
     message("Dropped · " + dropped.join(", "));
   }
+  resistance = 0;
   if (entry) approach(dt);
   else {
-    const touching = pins.find((p) => Math.abs(p.x - x) <= reach);
-    const drag =
-      touching && contact(touching, y) > 0 ? Math.min(1.7, (touching.load * touching.friction) / 18) : 0;
-    const friction = pins.some(
-      (p) => (p.state === "set" || p.state === "over") && contact(p, y) >= p.target - 1,
-    )
-      ? 0.22
-      : 1;
+    const force = forces[pressure - 1];
+    let load = 0;
+    let seam = false;
+    if (held) {
+      for (const p of pins) {
+        contact(p, y, true);
+        if (p.hitHeight < p.lift - 0.01) continue;
+        // The strongest obstruction limits travel, including shaft contact.
+        const leverage = clamp((p.hitX - pivotX) / (x - pivotX), 0.1, 1);
+        load = Math.max(load, liftResistance(p) * leverage);
+        if (p.state === "set" && p.lift >= p.target - 0.25) seam = true;
+      }
+      resistance = Math.min(load, force) / forces.at(-1);
+    }
     const speed = held
-      ? (68 * friction) / (1 + drag) / ((touching?.k || 1) * (0.65 + tension / 115))
+      ? (seam ? 31 + 5 * level : 46 + pressure * 12) * Math.sqrt(Math.max(0, 1 - load / force))
       : 230;
     const travel = speed * dt;
-    let desired = Math.max(upperLimit(), held ? y - travel : y + clamp(aim - y, -travel, travel));
+    const ceiling = upperLimit();
+    let atStop = false;
+    let desired = Math.max(ceiling, held ? y - travel : y + clamp(aim - y, -travel, travel));
     // Limit rotation against jammed pins and the roof of the keyway.
     for (const p of pins) {
       const cleared = p.state === "free" && p.passed && !binding(p);
-      const limit = blocked(p) ? p.lift : cleared ? p.target : p.target + 13;
-      if (contact(p, desired) > limit) {
+      // A long first key pin may travel well past shear under a rear lift.
+      const limit = blocked(p) ? p.lift : cleared ? p.target : Math.max(15, p.target) + 13;
+      const rise = contact(p, desired);
+      if (rise > limit) {
+        atStop = true;
         let lo = desired,
-          hi = pivot - depths[profile];
+          // A feasible starting position keeps bisection from pushing the
+          // shaft back down on every frame of a sustained lift.
+          hi = held && contact(p, y) <= limit ? y : pivot - depths[profile];
         for (let j = 0; j < 10; j++) {
           let m = (lo + hi) / 2;
           if (contact(p, m) > limit) lo = m;
@@ -814,6 +914,10 @@ function step(dt) {
         desired = hi;
       }
     }
+    // When the lift hits a mechanical stop, the shaft bears the full
+    // selected force even with no pin touching it.
+    if (held && (atStop || desired <= ceiling + 0.01))
+      resistance = force / forces.at(-1);
     y = Math.min(desired, lowerLimit());
   }
   wallContacts();
@@ -846,7 +950,7 @@ function step(dt) {
     pinContact(p, previous);
     if (p.passed && p.state === "free" && !held && p.lift < p.target - (notches(p)[0] || 0) - 1)
       p.passed = 0;
-    if (tension < low || blocked(p)) continue;
+    if (blocked(p)) continue;
     if (p.lift > p.target + 6) {
       // Only catch on an upward crossing, never while falling back.
       if (p.lift <= previous || (!binding(p) && p.state !== "set") || !canWedge(p)) continue;
@@ -859,7 +963,7 @@ function step(dt) {
       const next = cuts[p.passed];
       if (next !== undefined && p.lift >= p.target - next) {
         p.passed++;
-        if (tension >= 30 || p.type === "Spool") {
+        if (tension >= grooveTorque(p) || p.type === "Spool") {
           p.state = "false";
           sound(p.type === "Spool" ? "catch" : "notch", p.x, pinRest - p.lift);
           message(catchHint(p));
@@ -896,7 +1000,7 @@ function dialog(title, body, button = "Back to lock") {
   $("content").innerHTML =
     "<h2>" + title + "</h2>" + body + '<button class="primary">' + button + "</button>";
   modal.showModal();
-  modal.querySelector("button").onclick = () => modal.close();
+  modal.querySelector("button.primary").onclick = () => modal.close();
 }
 function pause() {
   dialog(
@@ -912,7 +1016,7 @@ window.onblur = () => {
   held = false;
   if (running && !won && !modal.open) pause();
 };
-$("historyBtn").onclick = () =>
+function showHistory() {
   dialog(
     "History",
     records.length
@@ -920,38 +1024,67 @@ $("historyBtn").onclick = () =>
           records
             .map(
               (r) =>
-                "<tr><td>#" +
+                (r.usedTransparency ? '<tr class="assisted">' : "<tr>") +
+                "<td>#" +
                 Number(r.number) +
-                (/^[EMH]-[A-Z0-9]{1,16}$/.test(r.seed) ? "<br><small>" + r.seed + "</small>" : "") +
+                (/^[EMH]-[A-Z0-9]{1,16}(?:-N)?$/.test(r.seed) ? "<br><small>" + r.seed + "</small>" : "") +
                 "</td><td>" +
                 ["Easy", "Medium", "High"].find((d) => d === r.difficulty) +
                 "</td><td>" +
                 format(r.elapsed) +
+                (r.usedTransparency ? "<br><small>Transparency</small>" : "") +
                 "</td><td>" +
                 new Date(r.date).toLocaleDateString() +
                 "</td></tr>",
             )
             .join("") +
-          "</table>"
+          '</table><button id="clearHistory" class="danger">Clear</button>'
       : "<p>Solved locks and times will appear here.</p>",
   );
+  if (records.length) {
+    $("clearHistory").onclick = () => {
+      $("clearError").hidden = true;
+      $("confirmClear").showModal();
+    };
+  }
+}
+$("historyBtn").onclick = showHistory;
+$("deleteHistory").onclick = () => {
+  try {
+    localStorage.removeItem("pinpoint");
+  } catch {
+    $("clearError").hidden = false;
+    return;
+  }
+  records = [];
+  $("confirmClear").close();
+  showHistory();
+  modal.querySelector("button.primary").focus();
+};
 $("help").onclick = () =>
   dialog(
     "How to play",
     `
-<p>Move horizontally to aim and vertically to tilt. The dark line traces your pick. Contact reveals a small area around the tip or shaft, which fades after you move away. Hold to lift, then release on a clear click.</p>
-<p>To check a pin, briefly lift it with the hook and release. Listen for a double chime or a low knock. Holding too long can overset a pin.</p>
-<p>A light tap suggests a loose pin. A dull tuk suggests resistance. A clunk or rapid double tick means a false set. A thunk means an overset. Listen for a rattle when a pin drops. Muting sound shows these cues as text.</p>
-<p>Watch the wrench dial for rotation and counter-rotation. Turn on Debug to see the full cutaway, binding loads and pin types.</p>
-<p>Choose Top or Bottom to move the wrench. Switching pulls the pick out. Move over the lock to insert it again. Top limits lift near the first pin, while Bottom leaves less room to lower the shaft.</p>
-<p>Tap W / S or ↑ / ↓ for a 1% step. Hold to repeat. Hover over a bar on the tension gauge to preview its value. Click to move quickly toward it in 1% steps. The plug angle shows how far the wrench has turned. Several pins can share the load. Higher difficulties use tighter tolerances.</p>
-<p>Try 35–45% tension. At 80% the mechanism jams. To release an overset pin, lower the pick and ease tension one step at a time. Listen for a drop. Each pin has its own spring force and friction. Very low tension can drop all the pins.</p>
-<p>When a spool catches, keep lifting and ease to 27–32%. Watch the wrench turn back as the shoulder clears. A previously set pin may drop. Recheck it after setting the spool.</p>
-<p>For serrations, keep lifting and ease to 24–29%. Listen for ticks. If the pin stalls, raise tension gently or probe for a pin with stronger resistance.</p>
-<p>The cutaway shows the far side of the keyway. A side ward supports the tapered ends of the pins. The pick moves alongside the ward and a groove in the key clears it.</p>
-<p>Open keyways have room for all three picks. Narrow openings favor the shallow hook. In a stepped keyway, the medium hook can reach above the entrance ridge. A deeper hook also helps clear earlier pins. Switch hooks without losing progress.</p>
-<p>After unlocking, drag the key right or left to watch the pins follow its cuts. Push it all the way in to turn the plug.</p>
-<p>The timer starts on your first lift or tension change. Reset retries this lock. Changing difficulty generates a new one.</p>`,
+<details open><summary>Getting started</summary>
+<p>Move horizontally to insert the pick and vertically to tilt it. Hold the mouse button to lift. While holding, drag up for more pressure or down for less. The pick stays aimed at the same spot. Release to lower it. Contact reveals the underside of a pin. The trace fades over 2.8 seconds on Easy, 2.3 on Medium and 2 on High.</p>
+<p>Start at pressure 3. Test one pin at a time. Look for resistance and a small turn of the wrench as a pin sets. Release promptly and recheck with light pressure. Set all pins to open the lock.</p></details>
+<details><summary>Pick pressure and resistance</summary>
+<p>Click a number or press 1–5, even during a lift. Reset starts at 3. Try 1 to probe, 2–3 for ordinary lifts and 4–5 for stiff contacts. If a pin stalls, waiting alone may never move it.</p>
+<p>Watch the exposed shaft between the handle and the lock. It bows under load and straightens on release. High pressure alone will not bend it in free space. Easy and Medium also show a resistance meter. On High, watch the flex and how quickly the pick moves. A loose stack springs back. A set key pin moves freely before meeting a stop. Pressing through that stop can overset it.</p></details>
+<details><summary>Tension and security pins</summary>
+<p>Enable Security pins to include spool and serrated drivers. Easy has 1–2, Medium 3–4 and High 5–6. Turn it off for standard drivers only. Changing this setting starts a new lock.</p>
+<p>Tap W/S or ↑/↓ for 1% steps, hold to repeat, or click the gauge to ramp to a value. Watch the dial for plug rotation. Increase tension to engage pins. Excess tension makes loaded pins harder to move. Each lock responds differently.</p>
+<p>A spool can catch before it sets. Increase pressure and ease tension until the wrench turns back. Reduce pressure as it clears. Serrations may click several times. Ease tension while lifting to cross a groove. If the pin loses contact with the plug, gently raise tension again.</p>
+<p>For an overset, lower the pick and ease tension gradually. Listen for a drop and recheck earlier pins. Releasing too much tension can lose progress.</p></details>
+<details><summary>Hooks, wrench and keyways</summary>
+<p>The short tooth of the top flat bar limits lift near the first pin. The longer blade of the L-shaped bottom wrench reduces room beneath the pick. Switching wrench position withdraws the pick. Move over the lock to insert it again.</p>
+<p>Open accepts all hooks, Stepped accepts shallow and medium, and Narrow only shallow. Try changing depth or switching hooks to reach past earlier pins. On Medium and High the first pin can need very little lift or already sit at the shear line. Watch for accidental shaft contact.</p></details>
+<details><summary>Difficulty, sound and Transparency mode</summary>
+<p>Easy gives full hints and a double chime for a set pin or a low knock for an unset one when probing. Medium and High hide all picking hints below the lock. On High, different events can sound alike. Clicks, rubbing, drops and wrench motion give clues on every difficulty. Mute to see sound captions.</p>
+<p>Transparency mode reveals the cutaway, progress and pin parameters. Select a row to inspect a pin. Using this view at any point in an attempt marks the History entry, even if you switch it off before opening.</p></details>
+<details><summary>Seeds, timer and replay</summary>
+<p>Click the seed to load a shared lock. Timing starts on the first lift or tension adjustment. Reset retries this seed. Changing difficulty generates a new lock.</p>
+<p>After opening, drag the key left and right to see the cuts lift the pins. Push it fully in to turn the plug.</p></details>`,
   );
 const brass = ["#744015", "#db9d40", "#ffe39a", "#e9b65b", "#b87829", "#794315"];
 const steel = ["#444b52", "#b2bac2", "#f9fbff", "#b4bdc6", "#767e88", "#34383e"];
@@ -1088,7 +1221,7 @@ function drawPin(p, i, b) {
         ? Math.min(shear, split) + (won ? ease(600, 850) * Math.max(0, split - shear) : 0)
         : split;
 
-  if (debug && i === selected) {
+  if (transparency && i === selected) {
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(a - 31, 84, 62, pinRest - 80, 9);
@@ -1199,7 +1332,17 @@ function pick() {
   ctx.save();
   if (won) ctx.translate(-clamp((won - 300) / 500, 0, 1) * 850, 0);
   const points = [];
-  for (let a = -30; a < x; a += 2) points.push([a, surface(a, y) + 4]);
+  // Exaggerate elastic deflection outside the lock only. Keep the collision
+  // surface and the visible shaft identical inside the keyway.
+  const end = entry ? x - 78 : Math.min(132, x - 137);
+  const deflection = entry ? 0 : 32 * Math.sqrt(resistance);
+  const flex = (a) => {
+    // Smoothly match the straight shaft at the lock and the handle at
+    // the ferrule. Amplify small deflections for narrow screens.
+    const t = clamp((245 - a) / (245 - end), 0, 1);
+    return deflection * t * t * (2.4 - 1.4 * t);
+  };
+  for (let a = end - 6; a < x; a += 2) points.push([a, surface(a, y) + 4 + flex(a)]);
   points.push([x, y + 4]);
   line(points, "#08090c", 11);
   line(points, "#818991", 8);
@@ -1208,9 +1351,9 @@ function pick() {
     "#e4e9ec",
     3,
   );
-  const end = entry ? x - 78 : Math.min(192, x - 137);
-  ctx.translate(end, surface(end, y) + 4);
-  ctx.rotate(Math.atan(entry ? entry.slope : (y + depths[profile] - pivot) / (x - pivotX)));
+  ctx.translate(end, surface(end, y) + 4 + flex(end));
+  const slope = entry ? entry.slope : (y + depths[profile] - pivot) / (x - pivotX);
+  ctx.rotate(Math.atan(slope - 0.6 * deflection / (245 - end)));
   box(
     -360,
     -16,
@@ -1233,22 +1376,72 @@ function pick() {
   ctx.restore();
   ctx.save();
   ctx.translate(-270 * ease(420, 820), 0);
-  // Magnify rotation in this side projection while keeping the blade seated.
-  const turn = shownAngle * 0.055;
-  const elbow = (wrench.top + wrench.bottom) / 2;
-  const side = topWrench ? -1 : 1;
-  const handle = [
-    235 - 90 * Math.cos(turn) - side * 58 * Math.sin(turn),
-    elbow - 90 * Math.sin(turn) + side * 58 * Math.cos(turn),
-  ];
-  const width = wrench.bottom - wrench.top;
-  const arm = [handle, [235, elbow], [245, elbow]];
-  ctx.lineCap = "round";
-  line(arm, "#08080b", 19);
-  line(arm, "#737c85", 16);
-  line(arm.map(([a, b]) => [a, b - 5]), "#d6dbe0", 3);
-  box(232, wrench.top, wrench.end - 232, width, 3, grad(0, wrench.top, 0, width, steel), "#08080b");
+  drawWrench();
   ctx.restore();
+}
+
+function drawWrench() {
+  // Side elevation. The working end stays seated while the exposed arm
+  // foreshortens and leans with the dial's magnified plug rotation.
+  const height = wrench.bottom - wrench.top;
+  const turn = shownAngle * 0.055;
+  const edge = "#080b10";
+  const metal = ["#606a75", "#dce3e9", "#a9b5c2", "#84909e", "#535c66"];
+  ctx.save();
+  ctx.translate(222, wrench.top + height / 2);
+  ctx.transform(1, 0, (topWrench ? 1 : -1) * Math.sin(turn), Math.cos(turn), 0, 0);
+  if (topWrench) {
+    // Double-ended flat bar with a shallow working tooth and a longer
+    // opposing tooth. The recessed neck clears the face of the plug.
+    ctx.beginPath();
+    ctx.moveTo(-13, 11);
+    ctx.lineTo(-13, -166);
+    ctx.lineTo(-58, -166);
+    ctx.lineTo(-58, -187);
+    ctx.lineTo(9, -187);
+    ctx.quadraticCurveTo(13, -187, 13, -183);
+    ctx.lineTo(13, -35);
+    ctx.lineTo(7, -28);
+    ctx.lineTo(7, 11);
+    ctx.closePath();
+    ctx.fillStyle = grad(-13, 0, 26, 0, metal);
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    line([[-56, -185], [10, -185], [10, -36]], "#ffffffad", 2);
+    for (let i = 0; i < 7; i++) {
+      const h = -62 - i * 6;
+      line([[-12, h], [10, h - 4]], "#26334299", 2);
+      line([[-12, h + 2], [10, h - 2]], "#ffffff88");
+    }
+    for (let i = 0; i < 8; i++)
+      line([[-55 + 5 * i, -166], [-55 + 5 * i, -170]], edge, 1.5);
+  } else {
+    // A folded strip with a radiused 90-degree bend and long lower leg.
+    ctx.beginPath();
+    ctx.moveTo(-9, 167);
+    ctx.lineTo(-9, 14);
+    ctx.quadraticCurveTo(-9, -9.5, 15, -9.5);
+    ctx.lineTo(22, -9.5);
+    ctx.lineTo(22, 9.5);
+    ctx.lineTo(16, 9.5);
+    ctx.quadraticCurveTo(9, 9.5, 9, 16);
+    ctx.lineTo(9, 167);
+    ctx.fillStyle = grad(-9, 0, 18, 0, metal);
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.restore();
+  const start = topWrench ? 211 : 237;
+  box(start, wrench.top, wrench.end - start, height, 3,
+    grad(0, wrench.top, 0, height, metal), edge);
+  if (topWrench) {
+    for (let a = 231; a < wrench.end - 2; a += 5)
+      line([[a, wrench.top], [a, wrench.top + 4]], "#242b34", 1.5);
+  }
 }
 // Pause the reveal clock while the full blade and the lock share the stage.
 const keyReady = 2200,
@@ -1467,23 +1660,25 @@ function frontView() {
   text("Plug rotation", 905, 345, "#bec8d2", 16);
 }
 
-let debug = false,
+let transparency = false,
+  usedTransparency = false,
   selected = 0,
-  debugRows = [];
-$("debug").onclick = () => {
-  debug = !debug;
-  $("inspect").hidden = !debug;
-  $("progress").hidden = !debug;
-  $("debug").setAttribute("aria-pressed", debug);
+  transparencyRows = [];
+$("transparency").onclick = () => {
+  transparency = !transparency;
+  if (transparency && !won) usedTransparency = true;
+  $("inspect").hidden = !transparency;
+  $("progress").hidden = !transparency;
+  $("transparency").setAttribute("aria-pressed", transparency);
   message("");
   feedbackUntil = 0;
-  if (debug) showParameters();
+  if (transparency) showParameters();
 };
 function showParameters() {
-  if (debugRows.length !== pins.length) {
+  if (transparencyRows.length !== pins.length) {
     $("pinGrid").innerHTML =
       "<div><span>#</span><span>Driver</span><span>State</span><span>Lift / cut</span><span>Load</span></div>";
-    debugRows = pins.map((_, i) => {
+    transparencyRows = pins.map((_, i) => {
       const row = document.createElement("button");
       row.innerHTML = "<span></span>".repeat(5);
       row.onclick = () => {
@@ -1504,7 +1699,7 @@ function showParameters() {
     way.name + " · " + seed + " · " + tension + "% tension · " + number(angle) + "° plug",
   );
   pins.forEach((p, i) => {
-    const row = debugRows[i];
+    const row = transparencyRows[i];
     const state = binding(p) ? "binding" : p.state;
     const values = [i + 1, p.type, state, Math.round(p.lift) + " / " + p.target, number(p.load)];
     values.forEach((v, j) => write(row.children[j], String(v)));
@@ -1531,9 +1726,9 @@ function showParameters() {
     number(p.stiffness) +
     "<br>Tolerance " +
     p.tolerance +
-    "° · Force " +
-    Math.round(p.pressure * 100) +
-    "% · Catches " +
+    "° · Shoulder torque factor " +
+    number(p.pressure) +
+    " · Catches " +
     p.passed +
     " / " +
     notches(p).length +
@@ -1638,7 +1833,7 @@ function contactLayer() {
   m.setTransform(2, 0, 0, 2, -490, -440);
   m.clearRect(245, 220, 570, 190);
   for (const t of traces.values()) {
-    const age = (effectTime - t.time) / 2.8;
+    const age = (effectTime - t.time) / traceLifetime;
     const glow = m.createRadialGradient(t.at, t.h, 0, t.at, t.h, 54);
     glow.addColorStop(0, "#000");
     glow.addColorStop(0.52, "#000");
@@ -1815,7 +2010,8 @@ function render() {
     entry?.stuck,
     way.name,
     traces.size || captions.length ? effectTime : 0,
-    debug,
+    transparency,
+    resistance,
     selected,
     angle,
     shownAngle,
@@ -1824,9 +2020,10 @@ function render() {
   ].join();
   if (state === drawn) return;
   drawn = state;
+  $("resistance").value = resistance;
   ctx.clearRect(0, 0, 1100, 460);
-  if (debug) showParameters();
-  $("range").textContent = "Plug " + (debug || won ? angle : shownAngle).toFixed(2) + "°";
+  if (transparency) showParameters();
+  $("range").textContent = "Plug " + (transparency || won ? angle : shownAngle).toFixed(2) + "°";
   const front = ease(2900, 3200) - ease(6800, turnEnd);
   if (front === 1) {
     frontView();
@@ -1834,7 +2031,7 @@ function render() {
   }
   ctx.save();
   ctx.globalAlpha = 1 - front;
-  if (!debug && (!won || revealDelay > 0)) {
+  if (!transparency && (!won || revealDelay > 0)) {
     closedView();
     if (won) fadeInCutaway();
     drawCaptions();
@@ -1856,55 +2053,53 @@ function render() {
   }
 }
 let last = performance.now();
+function updateHints(now) {
+  if (won || level !== 0) return;
+  const stalled =
+    held &&
+    pins.some((p) => p.state === "free" && p.passed && !binding(p) && contact(p, y) >= p.target - 0.3);
+  if (touchingWalls.has("wrench") && !entry) {
+    $("feedback").textContent = topWrench
+      ? "Pick against top wrench · Try a deeper hook or switch to Bottom"
+      : "Pick against bottom wrench · Raise the pick or switch to Top";
+    feedbackUntil = 0;
+  } else if (entry || touchingWalls.has("lip")) {
+    $("feedback").textContent = entry
+      ? entry.stuck
+        ? "Hook caught on the ridge · Try a shallower pick"
+        : fits() ? "Move over the lock to insert the pick" : "Move right to insert · Move up or down to angle"
+      : fits(profile + 1)
+        ? "Shaft against ward · Try a deeper hook or change depth"
+        : "Shaft against ward · Change insertion depth";
+    feedbackUntil = 0;
+  } else if (now > feedbackUntil || stalled) {
+    const jam = pins.find((p) => p.state === "over" || p.state === "false");
+    let hint = "";
+    if (jam?.state === "over") hint = "Overset · Lower the pick and ease tension gradually";
+    else if (jam) hint = catchHint(jam);
+    else if (stalled) hint = "Pin unloaded · Hold and gently raise tension";
+    else if (!pins.some(binding)) hint = "Increase tension to bind";
+    else if (resistance === forces[pressure - 1] / forces.at(-1))
+      hint = "Resistance · Check the pin before pressing harder";
+    if ($("feedback").textContent !== hint) $("feedback").textContent = hint;
+  }
+}
 function frame(now) {
   const frameStart = last;
   let dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (!modal.open) {
     if (running && !won) elapsed += now - frameStart;
-    while (dt > 0) {
+    // Discard floating-point remnants after whole physics steps. They
+    // are too small to advance the pick but can overwrite contact feedback.
+    while (dt > 1e-10) {
       const t = Math.min(dt, 1 / 180);
       step(t);
       shownAngle += (angle - shownAngle) * (1 - Math.exp(-22 * t));
       if (Math.abs(angle - shownAngle) < 0.001) shownAngle = angle;
       dt -= t;
     }
-    const stalled =
-      held &&
-      pins.some((p) => p.state === "free" && p.passed && !binding(p) && contact(p, y) >= p.target - 0.3);
-    if (!won && touchingWalls.has("wrench") && !entry) {
-      $("feedback").textContent = topWrench
-        ? "Pick against top wrench · Try a deeper hook or switch to Bottom"
-        : "Pick against bottom wrench · Raise the pick or switch to Top";
-      feedbackUntil = 0;
-    } else if (!won && (entry || touchingWalls.has("lip"))) {
-      $("feedback").textContent = entry
-        ? entry.stuck
-          ? "Hook caught on the ridge · Try a shallower pick"
-          : fits() ? "Move over the lock to insert the pick" : "Move right to insert · Move up or down to angle"
-        : fits(profile + 1)
-          ? "Shaft against ward · Try a deeper hook or change depth"
-          : "Shaft against ward · Change insertion depth";
-      feedbackUntil = 0;
-    } else if (!won && (now > feedbackUntil || stalled)) {
-      const jam = pins.find((p) => p.state === "over" || p.state === "false");
-      const hint = !debug
-        ? ""
-        : tension >= high
-          ? "Pins locked up · Reduce tension"
-          : tension < 20
-            ? "Too loose · Increase tension"
-            : jam?.state === "over"
-              ? "Overset · Lower the pick and ease tension gradually"
-              : jam
-                ? catchHint(jam)
-                : tension < low
-                  ? "Increase tension to bind"
-                  : stalled
-                    ? "Pin unloaded · Hold and gently raise tension"
-                    : "";
-      if ($("feedback").textContent !== hint) $("feedback").textContent = hint;
-    }
+    updateHints(now);
     if ($("time").textContent !== format(elapsed)) $("time").textContent = format(elapsed);
     render();
   }
