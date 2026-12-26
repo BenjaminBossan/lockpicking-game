@@ -37,7 +37,9 @@
     </header>
     <main>
       <section class="toolbar">
-        <h1 id="lockName">Lock 01</h1>
+        <button id="prevMission" data-icon="previous" aria-label="Previous mission" hidden></button>
+        <h1 id="lockName" aria-live="polite">Lock 01</h1>
+        <button id="nextMission" data-icon="next" aria-label="Next mission" hidden></button>
         <label class="select"
           ><i></i
           ><select id="difficulty" aria-label="Difficulty">
@@ -54,7 +56,18 @@
         <div class="clock" data-icon="clock"><span id="time">00:00</span></div>
         <button id="pause" aria-label="Pause" data-icon="pause"></button>
         <button id="reset" aria-label="Reset lock" data-icon="reset"></button>
+        <button id="tutorial">Start tutorial</button>
         <button id="newLock" class="primary" data-icon="plus">New lock</button>
+      </section>
+      <section id="coach" hidden aria-label="Tutorial instructions">
+        <div aria-live="polite" aria-atomic="true">
+          <strong id="lesson"></strong>
+          <div id="instruction"></div>
+        </div>
+        <div class="actions">
+          <button id="hint">Hint</button>
+          <button id="assist"></button>
+        </div>
       </section>
       <div class="bench">
         <section class="stage">

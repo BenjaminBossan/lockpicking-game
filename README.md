@@ -2,6 +2,12 @@
 
 Pinpoint is a client-side pin tumbler game. Open `index.html` in a modern browser or serve this directory with `python3 -m http.server 8000`. There is no build step or runtime dependency. Use the in-game Help for controls and Transparency mode to inspect live pin data.
 
+## Tutorial
+
+Choose **Start tutorial** to pause your current lock. The first three-pin lock introduces probing, tension and the shear line, then hides the cutaway for the last pin. The second introduces a spool catch. The third starts with a spool, then teaches you to ease tension and lift through the clicks of a serrated pin. The fourth combines a standard pin, a spool and a serrated pin. It stays covered even when you request a hint. Choose **Hint** for extra guidance, or wait ten seconds on a step. **Set pin** skips a difficult lift.
+
+Use the arrows beside the mission number to move forward or back at any time. Each visit starts the selected mission from the beginning. Reset restarts the current mission. **End tutorial** returns to the original lock and timer. Practice solves stay out of History.
+
 ## Development and verification
 
 - `index.html` defines the canvas, controls, inspector and modal shell.

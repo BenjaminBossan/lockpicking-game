@@ -680,10 +680,7 @@ td {
 #securityCount {
   color: var(--grey);
 }
-@media (max-width: 1000px) {
-  .toolbar { flex-wrap: wrap; }
-  .security { order: 3; flex-basis: 100%; }
-}
+
 @media (max-width: 440px) {
   .setting { gap: 5px; }
   .setting button { padding: 0 4px; }
@@ -734,4 +731,81 @@ button.danger:hover {
     width: min(100%, max(725px, (100vh - 420px) * 2.39));
     margin: auto;
   }
+}
+
+#tutorial {
+  color: var(--mint);
+  border-color: #37615a;
+  white-space: nowrap;
+}
+@media (max-width: 1190px) {
+  .toolbar { flex-wrap: wrap; }
+  .security { order: 3; flex: 1 0 55%; }
+  #tutorial { order: 3; height: 35px; }
+}
+@media (min-width: 741px) and (max-width: 890px) {
+  .security { flex-basis: auto; }
+  .toolbar .spacer { display: none; }
+  #seed { margin-left: auto; }
+  .toolbar::after { content: ""; order: 1; width: 100%; }
+  .clock, #pause, #reset, #newLock { order: 2; }
+  #pause { margin-left: auto; }
+}
+@media (max-width: 380px) {
+  .security { font-size: 12px; }
+  #newLock { padding: 0 8px; }
+  .toolbar button { gap: 5px; }
+  #tutorial { font-size: 12px; }
+}
+.training .toolbar > :is(.select, .security, .clock, #seed, #newLock),
+.training .toolbar::after,
+.training #transparency {
+  display: none;
+}
+.training .toolbar { flex-wrap: nowrap; }
+.training .toolbar #pause { margin-left: 0; }
+.training .toolbar h1 { margin: 0; white-space: nowrap; }
+#nextMission { margin-right: auto; }
+#prevMission:disabled, #nextMission:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: #1b1e25;
+  transform: none;
+}
+.training #tutorial { order: 3; }
+#coach {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  margin-bottom: 12px;
+  background: #152524;
+  border: 1px solid #33534d;
+  border-radius: 14px;
+}
+#instruction {
+  margin-top: 5px;
+  line-height: 1.4;
+  min-height: 2.8em;
+}
+.actions { display: flex; gap: 8px; white-space: nowrap; }
+#assist { min-width: 125px; }
+@media (max-width: 740px) {
+  #coach { display: block; padding: 12px; font-size: 14px; }
+  #instruction { min-height: 4.2em; }
+  .actions { margin-top: 8px; }
+  .actions button { height: 36px; }
+  .training .toolbar h1 { font-size: 17px; }
+}
+
+@media (max-width: 455px) {
+  .training .toolbar {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    row-gap: 8px;
+  }
+  .training .toolbar h1 { text-align: center; }
+  .training #reset { justify-self: start; }
+  .training #nextMission { margin: 0; justify-self: end; }
 }

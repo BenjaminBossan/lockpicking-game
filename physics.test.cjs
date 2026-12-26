@@ -6,7 +6,7 @@ const elements = {};
 function element() {
   return {
     style: {},
-    children: Array.from({ length: 5 }, () => ({})),
+    children: Array.from({ length: 5 }, () => ({ classList: { toggle() {} } })),
     classList: { toggle() {} },
     append() {},
     setAttribute() {},
@@ -22,6 +22,7 @@ function element() {
 }
 const context = {
   document: {
+    body: element(),
     createElement: element,
     getElementById: (id) => (elements[id] ??= element()),
     querySelectorAll: () => [],
@@ -447,6 +448,154 @@ function exercise() {
     advance(400);
     assert.equal(angle, 90, "replay turns the seated key");
   }
+  // Play the guided locks with normal lifts, including both security drivers.
+  $("difficulty").selectedIndex = 2;
+  generate("H-4");
+  const original = pins;
+  const historySize = records.length;
+  elapsed = 1234;
+  $("tutorial").onclick();
+  assert.ok($("prevMission").disabled);
+  assert.equal($("nextMission").disabled, false);
+  $("assist").onclick();
+  $("assist").onclick();
+  assert.equal(pins[0].state, "set");
+  for (let i = 2; i <= 4; i++) {
+    $("nextMission").onclick();
+    assert.equal(tutorial.mission, i);
+    assert.ok(entry);
+    assert.equal(transparency, i !== 4);
+  }
+  assert.ok($("nextMission").disabled);
+  assert.equal($("prevMission").disabled, false);
+  for (let i = 0; i < 4; i++) $("assist").onclick();
+  assert.ok(won);
+  for (let i = 3; i >= 1; i--) {
+    $("prevMission").onclick();
+    assert.equal(tutorial.mission, i);
+    assert.ok(!won && transparency);
+    assert.ok(pins.every((p) => p.state === "free"));
+  }
+  assert.equal(tension, 0);
+  assert.ok(entry);
+  $("assist").onclick();
+  function liftPin(i) {
+    x = pins[i].x;
+    held = true;
+    advance(180);
+    guide();
+    held = false;
+    advance(100);
+    guide();
+  }
+  liftPin(0);
+  assert.equal(tutorial.action, "tension");
+  $("assist").onclick();
+  liftPin(0);
+  liftPin(1);
+  assert.equal(selected, 2);
+  assert.equal(transparency, false);
+  advance(1810);
+  guide();
+  assert.equal(transparency, true);
+  liftPin(2);
+  assert.ok(won);
+  $("assist").onclick();
+  assert.equal(tutorial.mission, 2);
+  $("assist").onclick();
+  liftPin(0);
+  liftPin(1);
+  assert.equal(pins[1].state, "false");
+  selectPressure(4);
+  liftPin(1);
+  assert.equal(pins[1].state, "set");
+  selectPressure(3);
+  liftPin(2);
+  assert.ok(won);
+  $("reset").onclick();
+  assert.ok(entry);
+  for (let i = 0; i < 4; i++) $("assist").onclick();
+  assert.ok(won);
+  $("assist").onclick();
+  assert.equal(tutorial.mission, 3);
+  assert.equal($("lockName").textContent, "Mission 3 / 4");
+  $("assist").onclick();
+  liftPin(0);
+  assert.equal(pins[0].state, "false");
+  assert.match($("instruction").textContent, /pin 1/);
+  selectPressure(4);
+  liftPin(0);
+  assert.equal(pins[0].state, "set");
+  selectPressure(3);
+  assert.equal(pins[1].type, "Serrated");
+  x = pins[1].x;
+  held = true;
+  advance(180);
+  guide();
+  assert.equal(pins[1].state, "false");
+  assert.equal(pins[1].passed, 1);
+  assert.equal(tutorial.action, "tension");
+  while (tension > 25) {
+    adjust(-1);
+    advance(5);
+    guide();
+  }
+  advance(180);
+  assert.equal(pins[1].passed, 3);
+  assert.equal(pins[1].state, "set");
+  held = false;
+  advance(100);
+  liftPin(2);
+  assert.ok(won);
+  assert.equal($("assist").textContent, "Next mission");
+  // The touch-friendly tension assist also works after releasing the pick.
+  $("reset").onclick();
+  $("assist").onclick();
+  $("assist").onclick();
+  liftPin(1);
+  assert.equal(pins[1].state, "false");
+  $("hint").onclick();
+  $("assist").onclick();
+  assert.equal(tension, 25);
+  liftPin(1);
+  assert.equal(pins[1].state, "set");
+  $("assist").onclick();
+  $("assist").onclick();
+  assert.equal(tutorial.mission, 4);
+  assert.equal(transparency, false);
+  $("assist").onclick();
+  $("hint").onclick();
+  assert.equal(transparency, false);
+  assert.match($("instruction").textContent, /arrow/);
+  liftPin(0);
+  assert.equal(pins[0].state, "set");
+  liftPin(1);
+  assert.equal(pins[1].state, "false");
+  advance(1810);
+  guide();
+  assert.ok(tutorial.help);
+  assert.equal(transparency, false);
+  selectPressure(4);
+  liftPin(1);
+  assert.equal(pins[1].state, "set");
+  selectPressure(3);
+  liftPin(2);
+  assert.equal(pins[2].state, "false");
+  assert.match($("instruction").textContent, /pin 3/);
+  $("assist").onclick();
+  liftPin(2);
+  assert.ok(won);
+  advance(720);
+  assert.equal(transparency, false);
+  assert.equal(revealDelay, revealDuration);
+  assert.equal($("assist").textContent, "Finish tutorial");
+  $("assist").onclick();
+  assert.equal(tutorial, null);
+  assert.ok($("prevMission").hidden && $("nextMission").hidden);
+  assert.equal(records.length, historySize);
+  assert.equal(pins, original);
+  assert.equal(level, 2);
+  assert.equal(elapsed, 1234);
   assert.ok(shared, "extra torque should engage additional pins");
   assert.ok(counterRotation, "spool pressure should turn the plug back");
   assert.ok(dropped, "clearing a spool should sometimes release a set pin");
