@@ -809,3 +809,33 @@ button.danger:hover {
   .training #reset { justify-self: start; }
   .training #nextMission { margin: 0; justify-self: end; }
 }
+
+.seedActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.seedActions input {
+  min-width: 0;
+}
+.seedActions button,
+td button {
+  margin: 0;
+  width: auto;
+  color: var(--mint);
+}
+td:first-child {
+  overflow-wrap: anywhere;
+}
+
+#closeSeed {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  margin: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  font-size: 24px;
+  font-weight: 400;
+}

@@ -33,7 +33,15 @@ const context = {
   localStorage: {},
   assert,
 };
-function exercise() {
+function liftPressure(pin) {
+  if (pin.state === "false" && pin.type === "Serrated") return pin.preload ? 4 : 3;
+  return pin.preload || pin.state === "false" ? 5 : 4;
+}
+function releaseTension(pin) {
+  if (pin.type === "Serrated") return Math.ceil(grooveTorque(pin)) - 1;
+  return pin.preload ? Math.ceil(plugFriction + pin.gap + 3) : 28;
+}
+async function exercise() {
   const advance = (n) => {
     while (n--) step(1 / 180);
   };
@@ -43,6 +51,12 @@ function exercise() {
       generate(prefix + "-1" + suffix);
       assert.equal($("security").checked, !suffix);
       assert.equal($("loadMeter").hidden, difficulty === 2);
+      assert.equal($("progress").hidden, difficulty !== 0);
+      assert.equal($("count").textContent, "0 / " + pins.length + " pins set");
+      $("transparency").onclick();
+      assert.equal($("progress").hidden, false);
+      $("transparency").onclick();
+      assert.equal($("progress").hidden, difficulty !== 0);
       assert.equal(traceLifetime, [2.8, 2.3, 2][difficulty]);
       const count = pins.filter((p) => p.type !== "Standard").length;
       const minimum = 1 + difficulty * 2;
@@ -139,6 +153,8 @@ function exercise() {
   move({ clientX: 190, clientY: 165 });
   assert.ok(!entry && x > 245);
   reset();
+  // Push past the preloaded spring to test shaft contact along the pick.
+  selectPressure(4);
   x = pins[5].x;
   held = true;
   advance(120);
@@ -331,7 +347,8 @@ function exercise() {
     x = p.x;
     held = true;
     for (let n = 0; n < 620 && p.state !== "set"; n++) {
-      selectPressure(p.state === "false" ? 5 : 4);
+      selectPressure(liftPressure(p));
+      if (p.state === "false") tension = Math.min(tension, releaseTension(p));
       advance(1);
     }
     held = false;
@@ -355,10 +372,47 @@ function exercise() {
   tension = 0;
   advance(2);
   assert.equal(pins[0].state, "free");
+  // On both reported locks, a direct pressure-3 lift must stall even
+  // after easing tension.
+  for (const code of ["H-LEZENN", "H-3F2W50"]) {
+    generate(code);
+    profile = depths.findLastIndex((_, i) => fits(i));
+    reset();
+    const stiff = pins.find((p) => p.preload);
+    x = stiff.x;
+    held = true;
+    advance(180);
+    tension = Math.ceil(plugFriction + stiff.gap + 2);
+    advance(180);
+    assert.ok(stiff.touching && stiff.lift < 1, code);
+    selectPressure(4);
+    advance(180);
+    assert.ok(stiff.lift > 1, code);
+
+    // Isolate a serration. With the same wrench tension, relaxing the
+    // pick should let the lip slide past instead of digging in.
+    reset();
+    const serrated = pins.find((p) => p.type === "Serrated" && !p.preload);
+    for (const p of pins) {
+      if (p !== serrated) {
+        p.state = "set";
+        p.retention = 0;
+      }
+    }
+    x = serrated.x;
+    held = true;
+    tension = Math.ceil(plugFriction + serrated.gap + 1.5);
+    selectPressure(5);
+    advance(180);
+    assert.equal(serrated.state, "false", code);
+    selectPressure(3);
+    advance(180);
+    assert.equal(serrated.state, "set", code);
+  }
   let counterRotation = false,
     dropped = false,
     shared = false;
-  for (const code of ["E-0", "M-71", "H-1", "H-3", "H-4", "H-21", "H-43", "H-2"]) {
+  for (const code of ["E-0", "M-71", "H-1", "H-3", "H-4", "H-21", "H-43", "H-2", "H-LEZENN", "H-3F2W50", "H-SIM58"]) {
     $("difficulty").selectedIndex = "EMH".indexOf(code[0]);
     generate(code);
     profile = depths.findLastIndex((_, i) => fits(i));
@@ -383,8 +437,8 @@ function exercise() {
       held = true;
       const before = pins.filter((q) => q.state === "set");
       for (let j = 0; j < 620 && p.state !== "set"; j++) {
-        selectPressure(p.state === "false" ? 5 : 4);
-        if (p.state === "false") tension = p.type === "Spool" ? 28 : Math.floor(grooveTorque(p) - 1);
+        selectPressure(liftPressure(p));
+        if (p.state === "false") tension = releaseTension(p);
         else if (p.passed && p.lift > p.target - 0.3 && !binding(p)) tension = Math.min(60, tension + 1);
         const previous = angle;
         advance(1);
@@ -488,6 +542,87 @@ function exercise() {
     advance(100);
     guide();
   }
+  // At the travel stop, increasing tension alone can trap a supported key pin.
+  const raised = pins[0];
+  x = raised.x - 8;
+  selectPressure(2);
+  held = true;
+  advance(360);
+  assert.ok(raised.lift > raised.target + 6);
+  assert.equal(raised.state, "free");
+  const height = raised.lift;
+  for (let i = 0; i < 100; i++) {
+    adjust(1);
+    advance(9);
+  }
+  assert.equal(raised.lift, height);
+  assert.ok(canWedge(raised));
+  assert.equal(raised.state, "over");
+  held = false;
+  advance(100);
+  assert.equal(raised.lift, height);
+  assert.equal(raised.state, "over");
+  adjust(-100);
+  advance(2);
+  assert.equal(raised.state, "free");
+  assert.ok(raised.lift < height && raised.lift > raised.target + 6);
+  // Restoring torque after the pin starts falling must not catch it in midair.
+  adjust(100);
+  advance(100);
+  assert.equal(raised.state, "free");
+  assert.equal(raised.lift, 0);
+  // The earlier chambers carry all the torque, even at full tension.
+  startMission(1);
+  $("assist").onclick();
+  const unloaded = pins[2];
+  x = unloaded.x;
+  held = true;
+  advance(360);
+  assert.ok(unloaded.lift > unloaded.target + 6);
+  adjust(100);
+  advance(90);
+  assert.equal(unloaded.load, 0);
+  assert.equal(unloaded.state, "free");
+  held = false;
+  advance(100);
+  assert.equal(unloaded.lift, 0);
+  // Clear each practice spool by easing the wrench without lifting harder.
+  for (const mission of [2, 3, 4]) {
+    startMission(mission);
+    $("assist").onclick();
+    const i = pins.findIndex((pin) => pin.type === "Spool");
+    if (i) liftPin(0);
+    const pin = pins[i];
+    x = pin.x;
+    held = true;
+    advance(360);
+    guide();
+    assert.equal(pin.state, "false");
+    assert.match($("instruction").textContent, /22%/);
+    const caughtAngle = angle;
+    while (tension > 22) {
+      adjust(-1);
+      advance(8);
+      guide();
+    }
+    assert.ok(angle < caughtAngle);
+    advance(180);
+    assert.equal(pressure, 3);
+    assert.equal(pin.state, "set");
+    held = false;
+    advance(100);
+    guide();
+    if (i) assert.equal(pins[0].state, "set");
+    if (mission > 2) {
+      assert.equal($("assist").textContent, "Use 30% tension");
+      $("assist").onclick();
+      assert.equal(tension, 30);
+      liftPin(i + 1);
+      assert.equal(pins[i + 1].state, "false");
+    }
+  }
+  startMission(1);
+  $("assist").onclick();
   liftPin(0);
   assert.equal(tutorial.action, "tension");
   $("assist").onclick();
@@ -599,6 +734,54 @@ function exercise() {
   assert.ok(shared, "extra torque should engage additional pins");
   assert.ok(counterRotation, "spool pressure should turn the plug back");
   assert.ok(dropped, "clearing a spool should sometimes release a set pin");
+
+  const primary = {};
+  modal.showModal = () => { modal.open = true; };
+  modal.close = () => { modal.open = false; };
+  modal.querySelector = (selector) => {
+    assert.equal(selector, "button.primary");
+    return primary;
+  };
+  const replay = { dataset: { seed: "M-DEMO-N" } };
+  records = [{ seed: replay.dataset.seed, number: 7, difficulty: "Medium", elapsed: 900, date: 0 }];
+  modal.querySelectorAll = () => [replay];
+  startTutorial();
+  assert.equal($("progress").hidden, false);
+  $("historyBtn").onclick();
+  assert.match($("content").innerHTML, /data-seed="M-DEMO-N"/);
+  replay.onclick();
+  assert.equal(tutorial, null);
+  assert.equal(seed, "M-DEMO-N");
+  assert.equal(level, 1);
+  assert.equal($("progress").hidden, true);
+  assert.equal($("security").checked, false);
+  assert.equal(elapsed, 0);
+  assert.equal(records.length, 1);
+  const input = $("code");
+  input.select = input.focus = () => {};
+  $("seed").onclick();
+  assert.match($("content").innerHTML, /value="M-DEMO-N"/);
+  input.value = "E-OTHER";
+  const currentPins = pins;
+  $("closeSeed").onclick();
+  assert.equal(modal.open, false);
+  assert.equal(seed, "M-DEMO-N");
+  assert.equal(pins, currentPins);
+  $("seed").onclick();
+  input.value = seed;
+  let copied;
+  globalThis.navigator = { clipboard: { writeText: (value) => { copied = value; } } };
+  await $("copySeed").onclick();
+  assert.equal(copied, seed);
+  assert.equal(modal.open, true);
+  navigator.clipboard = undefined;
+  await $("copySeed").onclick();
+  assert.match($("error").textContent, /manually/);
+  input.value = "h-lezenn";
+  primary.onclick();
+  assert.equal(seed, "H-LEZENN");
+  assert.equal(level, 2);
+  assert.ok($("security").checked && !modal.open);
 }
 function simulate(count) {
   muted = true;
@@ -618,23 +801,35 @@ function simulate(count) {
       const minimum = 1 + difficulty * 2;
       assert.ok(standard ? drivers === 0 : drivers === minimum || drivers === minimum + 1, code);
       profile = depths.findLastIndex((_, j) => fits(j));
-      for (let attempt = 0; attempt < 6; attempt++) {
+      for (let attempt = 0; attempt < 10; attempt++) {
         topWrench = attempt % 2 === 0;
         seatWrench();
         reset();
         for (let turn = 0; turn < 18 && !won; turn++) {
           tension = attempt < 2 ? 35 : Math.ceil(plugFriction + (attempt < 4 ? 9 : 7));
           advance(2);
-          const options = pins.filter(binding).sort((a, b) => b.load - a.load);
+          const options = pins.filter(binding);
+          if (attempt >= 2 && attempt < 8) options.sort((a, b) => b.load - a.load);
           if (!options.length) break;
           const pin = options[0];
           x = pin.x;
           held = true;
           for (let j = 0; j < 460 && pin.state !== "set"; j++) {
-            pressure = pin.state === "false" ? 5 : 4;
-            if (pin.state === "false")
-              tension = pin.type === "Spool" ? 28 : Math.floor(grooveTorque(pin) - 1);
-            else if (pin.passed && !binding(pin) && pin.lift >= pin.target - 0.3)
+            // Retry difficult keyways with a firmer lift at low tension.
+            // A catch under the shaft can also stop the tip.
+            const caught = attempt >= 8 && pins.find((p) =>
+              p.state === "false" && contact(p, y) >= p.lift - 0.2);
+            if (caught) {
+              pressure = liftPressure(caught);
+              tension = releaseTension(caught);
+            } else if (pin.state === "false") {
+              pressure = liftPressure(pin);
+              const release = releaseTension(pin);
+              tension = attempt >= 6 ? Math.min(tension, release) : release;
+            } else {
+              pressure = attempt >= 6 ? 5 : liftPressure(pin);
+            }
+            if (!caught && pin.state !== "false" && pin.passed && !binding(pin) && pin.lift >= pin.target - 0.3)
               tension = Math.min(60, tension + 1);
             advance(1);
           }
@@ -656,7 +851,7 @@ function simulate(count) {
   if (misses.length) console.log("Unresolved seeds", misses.join(", "));
 }
 
-const game = fs.readFileSync(__dirname + "/game.js", "utf8");
+const game = fs.readFileSync(__dirname + "/game.js", "utf8") + "\n" + releaseTension.toString() + "\n" + liftPressure.toString();
 if (process.argv[2] === "--simulate") {
   // Execute the local game with the same DOM stubs in the main Node realm
   // to avoid VM global lookup overhead during large seed sweeps.

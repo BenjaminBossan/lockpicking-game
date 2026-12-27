@@ -4,7 +4,7 @@ Pinpoint is a client-side pin tumbler game. Open `index.html` in a modern browse
 
 ## Tutorial
 
-Choose **Start tutorial** to pause your current lock. The first three-pin lock introduces probing, tension and the shear line, then hides the cutaway for the last pin. The second introduces a spool catch. The third starts with a spool, then teaches you to ease tension and lift through the clicks of a serrated pin. The fourth combines a standard pin, a spool and a serrated pin. It stays covered even when you request a hint. Choose **Hint** for extra guidance, or wait ten seconds on a step. **Set pin** skips a difficult lift.
+Choose **Start tutorial** to pause your current lock. The first three-pin lock introduces probing, tension and the shear line, then hides the cutaway for the last pin. The second introduces a spool catch. Keep lifting at pressure 3 and ease tension to 22%, or use pressure 4 at the starting tension. The third starts with a spool, then teaches you to ease tension and lift through the clicks of a serrated pin. The fourth combines a standard pin, a spool and a serrated pin. It stays covered even when you request a hint. Choose **Hint** for extra guidance, or wait ten seconds on a step. **Set pin** skips a difficult lift.
 
 Use the arrows beside the mission number to move forward or back at any time. Each visit starts the selected mission from the beginning. Reset restarts the current mission. **End tutorial** returns to the original lock and timer. Practice solves stay out of History.
 
@@ -36,7 +36,7 @@ Coordinates increase downward. Pin lift is positive upward. Plug angles are in d
 
 `generate` uses E, M or H seed prefixes for Easy, Medium or High. Independent random streams control plug drag, keyway and exceptional first cuts so those choices do not shift the main stream of chamber parameters. A seed reproduces a lock within the same generator version.
 
-Security pins are enabled by default. A trailing `-N` selects standard drivers only. Loading a seed restores this setting. Changing the checkbox generates a new lock.
+Security pins are enabled by default. A trailing `-N` selects standard drivers only. Click the seed to copy it or load a code. Close with × or Escape to keep playing the current lock. Load in History starts a fresh attempt with the recorded seed. Both loading paths restore the difficulty and security setting. Changing the checkbox generates a new lock.
 
 | Difficulty | Chambers | Security drivers when enabled | Contact fade | Resistance meter |
 | --- | ---: | ---: | ---: | --- |
@@ -44,7 +44,7 @@ Security pins are enabled by default. A trailing `-N` selects standard drivers o
 | Medium | 6 | 3–4 | 2.3 s | Visible |
 | High | 6 | 5–6 | 2.0 s | Hidden |
 
-Contact traces fade linearly after the last contact. The pressure selector, shaft flex and tension gauge remain available at every level. Medium and High have tighter machining tolerances. High varies spring strength. On Medium and High, respectively, 10% and 25% of seeds draw a special standard first pin. Of those draws, 60% need zero lift and the rest need 2–6 units. Zero-lift pins can set when the plug reaches their contact angle with the key pin at rest. The shaft can still overset them.
+The pin counter appears on Easy, in the tutorial and in transparency mode. Contact traces fade linearly after the last contact. The pressure selector, shaft flex and tension gauge remain available at every level. Medium and High have tighter machining tolerances. Medium adds 16 force units of preload to the deepest cut. High varies spring strength and adds 30 force units of preload to the stiffest full-travel stack. A direct lift there requires at least pressure 4. On Medium and High, respectively, 10% and 25% of seeds draw a special standard first pin. Of those draws, 60% need zero lift and the rest need 2–6 units. Zero-lift pins can set when the plug reaches their contact angle with the key pin at rest. The shaft can still overset them.
 
 ### Physics loop
 
@@ -54,8 +54,8 @@ Contact traces fade linearly after the last contact. The pressure selector, shaf
 2. **Pick geometry.** `surface` models a straight shaft and curved hook. `contact` samples the shaft and tip against the rounded pin outline. Wards, wrench placement and blade depth constrain tilt and insertion. Shaft contact can lift earlier pins. The model uses a side projection of the keyway.
 3. **Pressure.** During a lift, vertical pointer movement changes pressure by one level per 24 CSS pixels while aim stays fixed. Number keys reset partial drag travel. Levels 1–5 supply 11, 19, 32, 48 or 68 force units. The largest opposing contact after leverage adjustment limits motion. This approximates simultaneous contacts. Lift speed decreases with the square root of the remaining force fraction and reaches zero at a stall. The meter reports resisted force relative to maximum pressure. A stalled lift against a pin or upper travel stop bears the selected force. The exposed shaft uses a cubic curve and a square-root response to exaggerate small deflections. The handle follows the tangent at the ferrule. Flex is visual and leaves the internal collision geometry unchanged.
 4. **Spring and shear.** Free stacks return under a lift-dependent spring force. A set driver stays above shear while the key pin falls under gravity. Re-lifting it encounters little resistance until the seam. A trial torque solve estimates available grip there. Slower travel near shear gives time to release. Easy provides more resistance to pushing through than High.
-5. **Oversets and drops.** A rising key pin more than six units past shear can wedge if friction overcomes spring force. Grip depends on overlap, side load and friction. Releasing the pick and easing tension lets individual pins fall. A set driver drops when the plug retreats past its retention angle.
-6. **Security drivers.** A spool waist allows extra plug travel. Pressure against its shoulder builds restoring torque up to a force-dependent ceiling. Clearing the shoulder can drop other pins. Serrations have up to three grooves with a catch threshold determined by drag, chamber gap, friction and spring strength. Contact transitions remain discrete even though resistance and torque vary continuously.
+5. **Oversets and drops.** A key pin can wedge when friction overcomes spring force and it travels past shear by more than 6 units on Easy, 4.5 on Medium or 3 on High. The game checks for wedging as the pick lifts the pin or holds it steady, including when tension increases. A falling pin cannot wedge again in midair. Grip depends on overlap, side load and friction. Releasing the pick and easing tension lets individual pins fall. A set driver drops when the plug retreats past its retention angle.
+6. **Security drivers.** A spool waist allows extra plug travel. Pressure against its shoulder builds restoring torque. The ceiling scales with the square of the force remaining after spring resistance, adjusted for friction. Easing wrench tension lets a lighter lift clear the shoulder. Clearing the shoulder can drop other pins. Serrations have up to three grooves with a catch threshold determined by drag, chamber gap, friction and spring strength. On Medium and especially High, the grooves catch at lower tension and excess pressure makes them grip more strongly. Contact transitions remain discrete even though resistance and torque vary continuously.
 
 ### Feedback and persistence
 
