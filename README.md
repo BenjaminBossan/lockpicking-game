@@ -1,6 +1,6 @@
 # Pinpoint: A lockpicking game for the browser
 
-Play the game online here: TBD.
+Play the game online here: https://benjaminbossan.github.io/lockpicking-game/.
 
 ![Screenshot](./assets/game.png)
 
