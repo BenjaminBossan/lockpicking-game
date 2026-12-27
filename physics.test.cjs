@@ -43,14 +43,14 @@ function releaseTension(pin) {
 }
 async function exercise() {
   const advance = (n) => {
-    while (n--) step(1 / 180);
+    while (n--) followLift();
   };
   for (const [difficulty, prefix] of [..."EMH"].entries()) {
     $("difficulty").selectedIndex = difficulty;
     for (const suffix of ["", "-N"]) {
       generate(prefix + "-1" + suffix);
       assert.equal($("security").checked, !suffix);
-      assert.equal($("loadMeter").hidden, difficulty === 2);
+      assert.equal($("loadMeter").hidden, difficulty !== 0);
       assert.equal($("progress").hidden, difficulty !== 0);
       assert.equal($("count").textContent, "0 / " + pins.length + " pins set");
       $("transparency").onclick();
@@ -76,23 +76,22 @@ async function exercise() {
   muted = true;
   canvas.onpointerdown({ clientX: 200, clientY: 130, pointerId: 1 });
   const lockedAim = [x, aim];
-  const drag = (clientY) => move({ clientX: 400, clientY });
-  drag(110);
-  assert.equal(pressure, 3);
-  drag(105);
-  assert.equal(pressure, 4);
-  drag(10);
-  assert.equal(pressure, 5);
-  drag(34);
-  assert.equal(pressure, 4);
-  drag(54);
-  window.onkeydown({ key: "2", target: canvas });
-  drag(60);
-  assert.equal(pressure, 2);
-  drag(160);
-  assert.equal(pressure, 1);
+  const drag = (clientY) => move({ pointerId: 1, clientX: 400, clientY });
+  drag(133);
+  assert.equal(pickForce(), 0);
+  drag(150);
+  const light = pickForce();
+  drag(151);
+  assert.ok(pickForce() > light);
+  drag(450);
+  assert.equal(pickForce(), maxForce);
+  drag(449);
+  assert.ok(pickForce() < maxForce);
+  drag(150);
+  assert.equal(pickForce(), 0);
   assert.deepEqual([x, aim], lockedAim);
-  window.onpointerup();
+  window.onpointerup({ pointerId: 1 });
+  assert.ok(!held);
   reset();
   pips[49].onclick();
   window.onpointerup();
@@ -154,7 +153,7 @@ async function exercise() {
   assert.ok(!entry && x > 245);
   reset();
   // Push past the preloaded spring to test shaft contact along the pick.
-  selectPressure(4);
+  drive(4);
   x = pins[5].x;
   held = true;
   advance(120);
@@ -176,6 +175,7 @@ async function exercise() {
   assert.equal(traces.size, 0);
 
   reset();
+  drive(3);
   tension = 40; // Start above the spool release range to catch a false set.
   x = pins[1].x;
   held = true;
@@ -188,13 +188,12 @@ async function exercise() {
   advance(400);
   assert.ok(resistance > 0);
   assert.equal(pins[1].state, "false", "waiting cannot substitute for force");
-  window.onkeydown({ key: "5", target: canvas });
-  assert.equal(pressure, 5);
+  drive(5);
   for (let n = 0; n < 300 && pins[1].state !== "set"; n++) advance(1);
   assert.equal(pins[1].state, "set");
   assert.ok(!captions.some((c) => c.kind.startsWith("probe")), "fresh set replaces the probe");
   held = false;
-  selectPressure(1);
+  drive(1);
   advance(240);
   held = true;
   advance(30);
@@ -210,6 +209,7 @@ async function exercise() {
     "dropping a pin does not enable diagnostics",
   );
   reset();
+  drive(3);
   tension = 90;
   x = pins.find(binding).x;
   held = true;
@@ -219,7 +219,7 @@ async function exercise() {
   reset();
   held = true;
   x = 793.5;
-  selectPressure(5);
+  drive(5);
   advance(240);
   assert.ok(touchingWalls.has("back") && touchingWalls.has("roof"));
   assert.equal(resistance, 1);
@@ -235,8 +235,9 @@ async function exercise() {
     last = 0;
     x = pins[2].x;
     held = true;
-    selectPressure(5);
+    handleTravel = fullDrag + deadZone;
     for (let i = 1; i <= 2 * hz; i++) {
+      handleTravel = fullDrag + deadZone + rotationTravel();
       frame((i * 1000) / hz);
       if (i < hz / 4) assert.ok(resistance < 1, "moving freely at " + hz + " Hz");
       if (i > hz * 1.5) assert.equal(resistance, 1, "steady stop at " + hz + " Hz");
@@ -304,13 +305,13 @@ async function exercise() {
   $("difficulty").selectedIndex = 0;
   profile = 2;
   generate("E-1-N");
+  drive(3);
   x = pins[0].x;
   held = true;
   advance(40);
   assert.ok(captions.some((c) => c.kind === "probeUnset" && c.at === x));
   reset();
-  pressureButtons[4].onclick();
-  assert.equal(pressure, 5);
+  drive(5);
   tension = 60;
   for (const p of pins.slice(0, 2)) {
     x = p.x;
@@ -331,6 +332,35 @@ async function exercise() {
   advance(120);
   assert.equal(pins[0].state, "free");
   assert.equal(pins[0].lift, 0);
+  // The shallow shaft pushes pin 5 above shear just before pin 6 sets.
+  // At this tension the key pin is supported, not wedged.
+  $("difficulty").selectedIndex = 1;
+  topWrench = true;
+  profile = 0;
+  generate("M-15-N");
+  tension = 25;
+  for (const pin of pins.slice(0, 5)) pin.state = "set";
+  const [fifth, sixth] = pins.slice(4);
+  const priorWins = records.length;
+  x = sixth.x;
+  held = true;
+  handleTravel = 170;
+  for (let i = 0; i < 320 && sixth.state !== "set"; i++) step(1 / 180);
+  assert.ok(pins.every(p => p.state === "set"));
+  assert.ok(sixth.lift <= sixth.target && fifth.lift > fifth.target);
+  assert.ok(fifth.lift < fifth.target + oversetTravel[level]);
+  assert.ok(!won && !captions.some(c => c.kind === "win"));
+  assert.equal(records.length, priorWins);
+  releasePick();
+  step(1 / 180);
+  assert.ok(!won && fifth.lift > fifth.target, "release alone cannot open a blocked lock");
+  for (let i = 0; i < 60 && !won; i++) {
+    step(1 / 180);
+    assert.equal(!!won, pins.every(p => p.lift <= p.target));
+  }
+  assert.ok(won && fifth.state === "set");
+  assert.equal(records.length, priorWins + 1);
+  assert.equal(captions.filter(c => c.kind === "win").length, 1);
   // On a narrow keyway, a momentary shaft lift at light tension
   // should not wedge an earlier pin without enough contact pressure.
   $("difficulty").selectedIndex = 1;
@@ -338,7 +368,6 @@ async function exercise() {
   generate("M-8");
   message("Pin 1 set · Release");
   assert.equal($("feedback").textContent, "");
-  assert.equal(pressure, 3);
   $("transparency").onclick();
   $("transparency").onclick();
   assert.ok(!transparency && usedTransparency);
@@ -347,7 +376,7 @@ async function exercise() {
     x = p.x;
     held = true;
     for (let n = 0; n < 620 && p.state !== "set"; n++) {
-      selectPressure(liftPressure(p));
+      drive(liftPressure(p));
       if (p.state === "false") tension = Math.min(tension, releaseTension(p));
       advance(1);
     }
@@ -378,6 +407,7 @@ async function exercise() {
     generate(code);
     profile = depths.findLastIndex((_, i) => fits(i));
     reset();
+    drive(3);
     const stiff = pins.find((p) => p.preload);
     x = stiff.x;
     held = true;
@@ -385,7 +415,7 @@ async function exercise() {
     tension = Math.ceil(plugFriction + stiff.gap + 2);
     advance(180);
     assert.ok(stiff.touching && stiff.lift < 1, code);
-    selectPressure(4);
+    drive(4);
     advance(180);
     assert.ok(stiff.lift > 1, code);
 
@@ -402,10 +432,10 @@ async function exercise() {
     x = serrated.x;
     held = true;
     tension = Math.ceil(plugFriction + serrated.gap + 1.5);
-    selectPressure(5);
+    drive(5);
     advance(180);
     assert.equal(serrated.state, "false", code);
-    selectPressure(3);
+    drive(3);
     advance(180);
     assert.equal(serrated.state, "set", code);
   }
@@ -437,7 +467,7 @@ async function exercise() {
       held = true;
       const before = pins.filter((q) => q.state === "set");
       for (let j = 0; j < 620 && p.state !== "set"; j++) {
-        selectPressure(liftPressure(p));
+        drive(liftPressure(p));
         if (p.state === "false") tension = releaseTension(p);
         else if (p.passed && p.lift > p.target - 0.3 && !binding(p)) tension = Math.min(60, tension + 1);
         const previous = angle;
@@ -514,24 +544,104 @@ async function exercise() {
   $("assist").onclick();
   $("assist").onclick();
   assert.equal(pins[0].state, "set");
-  for (let i = 2; i <= 4; i++) {
+  for (let i = 2; i <= missions.length; i++) {
     $("nextMission").onclick();
     assert.equal(tutorial.mission, i);
+    assert.ok(missions[i - 1].topic);
+    assert.equal($("lockName").textContent, `Mission ${i} / ${missions.length} · ${missions[i - 1].topic}`);
     assert.ok(entry);
-    assert.equal(transparency, i !== 4);
+    assert.equal(transparency, i !== missions.length);
   }
   assert.ok($("nextMission").disabled);
   assert.equal($("prevMission").disabled, false);
   for (let i = 0; i < 4; i++) $("assist").onclick();
   assert.ok(won);
-  for (let i = 3; i >= 1; i--) {
+  for (let i = missions.length - 1; i >= 1; i--) {
     $("prevMission").onclick();
     assert.equal(tutorial.mission, i);
     assert.ok(!won && transparency);
-    assert.ok(pins.every((p) => p.state === "free"));
+    if (missions[i - 1].overset) assert.equal(pins[1].state, "over");
+    else assert.ok(pins.every((p) => p.state === "free"));
   }
   assert.equal(tension, 0);
   assert.ok(entry);
+  $("assist").onclick();
+  // A fixed hand lets the spring and the bending shaft reach equilibrium.
+  // Exercise actual pointer input here, without the solver following the lift.
+  const settle = () => {
+    for (let i = 0; i < 360; i++) step(1 / 180);
+  };
+  const first = pins[0];
+  const pointer = { clientX: 20 + first.x / 2, clientY: 172.5, pointerId: 1 };
+  const press = () => canvas.onpointerdown({ ...pointer, timeStamp: 100 });
+  const up = (duration) => window.onpointerup({ ...pointer, timeStamp: 100 + duration, type: "pointerup" });
+  press();
+  up(80);
+  canvas.onlostpointercapture(pointer);
+  assert.ok(!held && pickForce() > 0 && pickForce() < 15);
+  move({ ...pointer, clientX: 20 + pins[1].x / 2 });
+  advance(26);
+  assert.equal(x, first.x);
+  assert.ok(first.probed && first.lift > 0 && first.lift < first.target);
+  guide();
+  assert.equal($("lesson").textContent, "Quick probe");
+  settle();
+  guide();
+  assert.equal(tutorial.action, "tension");
+  assert.equal(x, pins[1].x);
+  assert.ok(!lifting() && !pickForce() && !first.lift);
+  press();
+  up(300);
+  assert.ok(!lifting(), "long press does not probe on release");
+  press();
+  move({ ...pointer, clientY: 190 });
+  move(pointer);
+  up(90);
+  assert.ok(!lifting(), "a reversed drag does not probe");
+  press();
+  up(60);
+  advance(8);
+  press();
+  assert.ok(held && !pickForce(), "new press takes over immediately");
+  settle();
+  assert.equal(first.lift, 0);
+  drag(207.5);
+  const initialForce = pickForce();
+  settle();
+  const partial = first.lift;
+  assert.ok(partial > 0 && partial < first.target && pickForce() < initialForce);
+  settle();
+  assert.ok(Math.abs(first.lift - partial) < 0.01);
+  drag(212.5);
+  settle();
+  assert.ok(first.lift > partial);
+  drag(207.5);
+  settle();
+  assert.ok(Math.abs(first.lift - partial) < 0.05, "spring pushes back while held");
+  drag(172.5);
+  settle();
+  assert.equal(first.lift, 0);
+  window.onpointercancel({ pointerId: 1 });
+  assert.ok(!held && !pickForce());
+  tension = 25;
+  press();
+  drag(220);
+  settle();
+  assert.ok(first.lift > 0 && first.lift < first.target);
+  drag(250);
+  settle();
+  assert.equal(first.state, "set");
+  window.onpointerup({ pointerId: 1 });
+  settle();
+  guide();
+  assert.match($("instruction").textContent, /double chime/);
+  press();
+  up(70);
+  advance(26);
+  guide();
+  assert.ok(tutorial.rechecked && first.state === "set");
+  assert.ok(captions.some((c) => c.kind === "probeSet"));
+  startMission(1);
   $("assist").onclick();
   function liftPin(i) {
     x = pins[i].x;
@@ -545,7 +655,7 @@ async function exercise() {
   // At the travel stop, increasing tension alone can trap a supported key pin.
   const raised = pins[0];
   x = raised.x - 8;
-  selectPressure(2);
+  drive(2);
   held = true;
   advance(360);
   assert.ok(raised.lift > raised.target + 6);
@@ -555,12 +665,12 @@ async function exercise() {
     adjust(1);
     advance(9);
   }
-  assert.equal(raised.lift, height);
+  assert.ok(Math.abs(raised.lift - height) < 0.001);
   assert.ok(canWedge(raised));
   assert.equal(raised.state, "over");
   held = false;
   advance(100);
-  assert.equal(raised.lift, height);
+  assert.ok(Math.abs(raised.lift - height) < 0.001);
   assert.equal(raised.state, "over");
   adjust(-100);
   advance(2);
@@ -574,6 +684,7 @@ async function exercise() {
   // The earlier chambers carry all the torque, even at full tension.
   startMission(1);
   $("assist").onclick();
+  drive(3);
   const unloaded = pins[2];
   x = unloaded.x;
   held = true;
@@ -587,7 +698,7 @@ async function exercise() {
   advance(100);
   assert.equal(unloaded.lift, 0);
   // Clear each practice spool by easing the wrench without lifting harder.
-  for (const mission of [2, 3, 4]) {
+  for (const mission of [2, 3, missions.length]) {
     startMission(mission);
     $("assist").onclick();
     const i = pins.findIndex((pin) => pin.type === "Spool");
@@ -598,7 +709,9 @@ async function exercise() {
     advance(360);
     guide();
     assert.equal(pin.state, "false");
-    assert.match($("instruction").textContent, /22%/);
+    assert.match($("lesson").textContent, /False set/);
+    assert.match($("instruction").textContent, /counter-rotation/);
+    assert.doesNotMatch($("instruction").textContent, /22%/);
     const caughtAngle = angle;
     while (tension > 22) {
       adjust(-1);
@@ -607,7 +720,6 @@ async function exercise() {
     }
     assert.ok(angle < caughtAngle);
     advance(180);
-    assert.equal(pressure, 3);
     assert.equal(pin.state, "set");
     held = false;
     advance(100);
@@ -641,10 +753,10 @@ async function exercise() {
   liftPin(0);
   liftPin(1);
   assert.equal(pins[1].state, "false");
-  selectPressure(4);
+  drive(4);
   liftPin(1);
   assert.equal(pins[1].state, "set");
-  selectPressure(3);
+  drive(3);
   liftPin(2);
   assert.ok(won);
   $("reset").onclick();
@@ -653,15 +765,15 @@ async function exercise() {
   assert.ok(won);
   $("assist").onclick();
   assert.equal(tutorial.mission, 3);
-  assert.equal($("lockName").textContent, "Mission 3 / 4");
+  assert.equal($("lockName").textContent, `Mission 3 / ${missions.length} · Serrated pins`);
   $("assist").onclick();
   liftPin(0);
   assert.equal(pins[0].state, "false");
   assert.match($("instruction").textContent, /pin 1/);
-  selectPressure(4);
+  drive(4);
   liftPin(0);
   assert.equal(pins[0].state, "set");
-  selectPressure(3);
+  drive(3);
   assert.equal(pins[1].type, "Serrated");
   x = pins[1].x;
   held = true;
@@ -697,6 +809,133 @@ async function exercise() {
   $("assist").onclick();
   $("assist").onclick();
   assert.equal(tutorial.mission, 4);
+  assert.ok(transparency && topWrench && profile === 0);
+  assert.ok(wrench.end < pins[0].x - 21, "top wrench clears pin 1");
+  $("assist").onclick();
+  liftPin(0);
+  assert.ok(tutorial.hitTop && pins[0].state === "free");
+  assert.equal(tutorial.action, "bottom");
+  $("assist").onclick();
+  assert.ok(entry && !topWrench);
+  assert.ok(wrench.end < pins[0].x - 21, "bottom wrench clears pin 1");
+  $("assist").onclick();
+  liftPin(0);
+  liftPin(1);
+  assert.equal(selected, 2);
+  // Repeat the same stroke with both wrench positions. Only the bottom
+  // position pushes the middle key pin back up to its shear line.
+  const rear = { clientX: 20 + pins[2].x / 2, clientY: 172.5, pointerId: 1 };
+  const reachRear = () => {
+    canvas.onpointerdown(rear);
+    drag(252.5);
+    settle();
+    guide();
+  };
+  reachRear();
+  assert.ok(!won && tutorial.hitMiddle && pins[2].lift < pins[2].target);
+  assert.equal(tutorial.action, "top");
+  window.onpointerup(rear);
+  settle();
+  $("assist").onclick();
+  assert.ok(entry && topWrench);
+  $("assist").onclick();
+  reachRear();
+  assert.ok(won && pins[1].lift === 0, "top leaves the middle pin untouched");
+  $("assist").onclick();
+  function checkSingleCut() {
+    const edge = blade();
+    const [left, right, shoulder, bevel] = edge.slice(-5);
+    assert.equal(left[0], pins[0].x - 11);
+    assert.equal(right[0], pins[0].x + 11);
+    assert.equal(left[1], pinRest - pins[0].target);
+    assert.equal(shoulder[1], edge[0][1]);
+    assert.equal(bevel[1], shoulder[1]);
+    assert.ok(bevel[0] - shoulder[0] > 100, "flat blank follows the single cut");
+  }
+  assert.equal(tutorial.mission, 5);
+  assert.equal($("count").textContent, "0 / 1 pin set");
+  checkSingleCut();
+  assert.ok(!fits() && fits(0) && !fits(2));
+  assert.equal(tutorial.action, "hook");
+  $("assist").onclick();
+  assert.ok(!entry && profile === 0);
+  liftPin(0);
+  assert.ok(won);
+  $("assist").onclick();
+  assert.equal(tutorial.mission, 6);
+  checkSingleCut();
+  $("assist").onclick();
+  liftPin(0);
+  assert.ok(!won && pins[0].target > contact(pins[0], upperLimit()));
+  chooseHook(2);
+  guide();
+  assert.ok(entry && !fits());
+  $("assist").onclick();
+  assert.ok(profile === 1 && fits());
+  liftPin(0);
+  assert.ok(won);
+  $("assist").onclick();
+  assert.equal(tutorial.mission, 7);
+  $("assist").onclick();
+  liftPin(0);
+  liftPin(1);
+  for (const hook of [0, 1]) {
+    chooseHook(hook);
+    canvas.onpointerdown(rear);
+    drag(400);
+    settle();
+    guide();
+    drag(480);
+    settle();
+    assert.ok(pickForce() > maxForce - 0.01 && !won);
+    assert.ok(!won && pins[2].lift < pins[2].target - 0.15);
+    assert.ok(pins[1].lift <= pins[1].target && pins[1].lift >= pins[1].target - 0.25);
+    window.onpointerup(rear);
+    settle();
+  }
+  $("assist").onclick();
+  assert.equal(profile, 2);
+  reachRear();
+  assert.ok(pins.every(p => p.state === "set"));
+  assert.equal(!!won, pins.every(p => p.lift <= p.target));
+  window.onpointerup(rear);
+  settle();
+  guide();
+  assert.ok(won && pins[1].lift === 0);
+  $("assist").onclick();
+  assert.equal(tutorial.mission, 8);
+  settle();
+  assert.equal(pins[1].state, "over");
+  assert.ok(pins[1].lift > pins[1].target);
+  assert.match($("lesson").textContent, /overset/);
+  while (tension > 0 && pins[1].state === "over") {
+    adjust(-1);
+    advance(10);
+  }
+  settle();
+  guide();
+  assert.ok(pins[0].state === "set" && pins[1].state === "free" && !pins[1].lift);
+  $("assist").onclick();
+  liftPin(1);
+  liftPin(2);
+  assert.ok(won);
+  $("reset").onclick();
+  adjust(-100);
+  settle();
+  guide();
+  assert.ok(pins.every(p => p.state === "free"));
+  assert.match($("lesson").textContent, /Pin 1 dropped/);
+  $("reset").onclick();
+  $("assist").onclick();
+  settle();
+  guide();
+  assert.ok(pins[0].state === "set" && pins[1].state === "free");
+  $("assist").onclick();
+  $("assist").onclick();
+  $("assist").onclick();
+  assert.ok(won);
+  $("assist").onclick();
+  assert.equal(tutorial.mission, missions.length);
   assert.equal(transparency, false);
   $("assist").onclick();
   $("hint").onclick();
@@ -710,10 +949,10 @@ async function exercise() {
   guide();
   assert.ok(tutorial.help);
   assert.equal(transparency, false);
-  selectPressure(4);
+  drive(4);
   liftPin(1);
   assert.equal(pins[1].state, "set");
-  selectPressure(3);
+  drive(3);
   liftPin(2);
   assert.equal(pins[2].state, "false");
   assert.match($("instruction").textContent, /pin 3/);
@@ -722,7 +961,23 @@ async function exercise() {
   assert.ok(won);
   advance(720);
   assert.equal(transparency, false);
-  assert.equal(revealDelay, revealDuration);
+  assert.equal(revealDelay, 0);
+  assert.ok(waitingForKey());
+  guide();
+  assert.match($("instruction").textContent, /Drag the key/);
+  const keyEvent = travel => ({
+    button: 0, pointerId: 7,
+    clientX: 20 + (keyLeft + (120 - keyStroke + travel) * keyScale) / 2,
+    clientY: 10 + (230 + (328 - 230) * keyScale) / 2,
+  });
+  canvas.onpointerdown(keyEvent(0));
+  canvas.onpointermove(keyEvent(keyStroke));
+  window.onpointerup(keyEvent(keyStroke));
+  advance(500);
+  assert.equal(angle, 90);
+  advance(400);
+  guide();
+  assert.equal($("replay").hidden, false);
   assert.equal($("assist").textContent, "Finish tutorial");
   $("assist").onclick();
   assert.equal(tutorial, null);
@@ -788,7 +1043,7 @@ function simulate(count) {
   const results = {};
   const misses = [];
   function advance(n) {
-    for (let i = 0; i < n && !won; i++) step(1 / 180);
+    for (let i = 0; i < n && !won; i++) followLift();
   }
   for (const [difficulty, prefix] of [..."EMH"].entries()) {
     $("difficulty").selectedIndex = difficulty;
@@ -820,14 +1075,14 @@ function simulate(count) {
             const caught = attempt >= 8 && pins.find((p) =>
               p.state === "false" && contact(p, y) >= p.lift - 0.2);
             if (caught) {
-              pressure = liftPressure(caught);
+              drive(liftPressure(caught));
               tension = releaseTension(caught);
             } else if (pin.state === "false") {
-              pressure = liftPressure(pin);
+              drive(liftPressure(pin));
               const release = releaseTension(pin);
               tension = attempt >= 6 ? Math.min(tension, release) : release;
             } else {
-              pressure = attempt >= 6 ? 5 : liftPressure(pin);
+              drive(attempt >= 6 ? 5 : liftPressure(pin));
             }
             if (!caught && pin.state !== "false" && pin.passed && !binding(pin) && pin.lift >= pin.target - 0.3)
               tension = Math.min(60, tension + 1);
@@ -851,7 +1106,18 @@ function simulate(count) {
   if (misses.length) console.log("Unresolved seeds", misses.join(", "));
 }
 
-const game = fs.readFileSync(__dirname + "/game.js", "utf8") + "\n" + releaseTension.toString() + "\n" + liftPressure.toString();
+// Follow the rising tip with the handle to reproduce the five historical
+// force benchmarks in the solver and fixed-load regression cases.
+function drive(index) {
+  const force = [11, 19, 32, 48, 68][index - 1];
+  drive.distance = deadZone + fullDrag * (Math.sqrt(38 ** 2 + 120 * force) - 38) / 60;
+  if (held) handleTravel = drive.distance + rotationTravel();
+}
+function followLift() {
+  if (held) handleTravel = drive.distance + rotationTravel();
+  step(1 / 180);
+}
+const game = [fs.readFileSync(__dirname + "/game.js", "utf8"), releaseTension, liftPressure, drive, followLift].join("\n");
 if (process.argv[2] === "--simulate") {
   // Execute the local game with the same DOM stubs in the main Node realm
   // to avoid VM global lookup overhead during large seed sweeps.

@@ -80,7 +80,7 @@
             id="scene"
             width="2200"
             height="920"
-            aria-label="Pin tumbler simulator. Move the pointer to aim and hold to lift."
+            aria-label="Pin tumbler simulator. Move the pointer to aim. Click to probe. Press and drag down to lift, up to ease off."
           ></canvas>
           <div id="feedback" aria-live="polite"></div>
           <button id="replay" hidden data-icon="reset">Replay turn</button>
@@ -98,15 +98,16 @@
             <h2 data-icon="pick">Lock pick</h2>
             <span id="keyway"></span>
           </div>
-          <p>Choose a hook depth. Hold to lift a pin and drag up or down to adjust pressure.</p>
+          <p>Click to probe a pin. Hold to lock your aim and drag down to lift, up to ease off.</p>
           <div id="profiles" role="group" aria-label="Hook depth"></div>
-          <div class="setting">
-            <b>Pick pressure</b>
-            <strong id="strength"></strong>
-            <label id="loadMeter">Resistance <meter id="resistance" min="0" max="1" value="0"></meter></label>
+          <label class="sensitivity">Drag sensitivity
+            <input id="sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" />
+            <output id="gain" for="sensitivity">1.0×</output>
+          </label>
+          <div id="loadMeter">
+            <label>Pick pressure <meter id="pressure" min="0" max="1" value="0"></meter></label>
+            <label>Resistance <meter id="resistance" min="0" max="1" value="0"></meter></label>
           </div>
-          <div id="pressure" role="group" aria-label="Pick pressure"></div>
-          <div class="scale"><span>Light</span><span>Keys 1–5</span><span>Heavy</span></div>
         </section>
         <section class="panel">
           <div class="heading">
@@ -140,7 +141,7 @@
       </div>
       <footer>
         <span data-icon="horizontal">Move to insert</span><span data-icon="vertical">Move to angle</span>
-        <span data-icon="mouse">Hold to lift</span><span><kbd>↑</kbd><kbd>↓</kbd> Adjust tension</span>
+        <span data-icon="mouse">Drag down to lift</span><span><kbd>↑</kbd><kbd>↓</kbd> Adjust tension</span>
       </footer>
     </main>
     <dialog id="modal"><div id="content"></div></dialog>
