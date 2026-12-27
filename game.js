@@ -423,10 +423,15 @@ function update() {
     .join("");
   $("status").innerHTML = won ? icon("open") + " Unlocked" : icon("lock") + " Locked";
 }
-const pips = Array.from({ length: 50 }, (_, i) => {
+// One unit of wrench torque per tap or gauge mark.
+const maxTension = 50;
+function tensionLabel(value) {
+  return value * 2 + "%";
+}
+const pips = Array.from({ length: maxTension }, (_, i) => {
   const pip = document.createElement("i");
-  const value = (i + 1) * 2;
-  pip.setAttribute("data-value", value + "%");
+  const value = i + 1;
+  pip.setAttribute("data-value", tensionLabel(value));
   pip.onclick = () => {
     if (modal.open || won) return;
     knob = 0;
@@ -437,10 +442,10 @@ const pips = Array.from({ length: 50 }, (_, i) => {
   return pip;
 });
 function gauge() {
-  $("percent").textContent = tension + "%";
-  const color = "hsl(" + (155 - 135 * (tension / 100) ** 2) + " 66% 64%)";
+  $("percent").textContent = tensionLabel(tension);
+  const color = "hsl(" + (155 - 135 * (tension / maxTension) ** 2) + " 66% 64%)";
   pips.forEach((pip, i) => {
-    pip.style.backgroundColor = i * 2 < tension ? color : "";
+    pip.style.backgroundColor = i < tension ? color : "";
   });
 }
 function reset() {
@@ -683,7 +688,7 @@ hooks.forEach((name, i) => {
 function adjust(delta) {
   if (modal.open || won) return;
   running = true;
-  tension = clamp(tension + delta, 0, 100);
+  tension = clamp(tension + delta, 0, maxTension);
   gauge();
   message("");
   feedbackUntil = 0;
@@ -924,7 +929,7 @@ function step(dt) {
     return;
   }
   if (tensionTarget !== null) {
-    // Let the lock react to every percentage point before taking the next step.
+    // Let the lock react to each 2% step before taking the next step.
     repeatIn -= dt;
     if (repeatIn <= 0) {
       adjust(Math.sign(tensionTarget - tension));
@@ -1194,7 +1199,7 @@ $("help").onclick = () =>
 <p>Watch the exposed shaft between the handle and the lock. It bows under load and straightens on release. High pressure alone will not bend it in free space. Easy shows both applied pressure and how much the lock resists. On Medium and High, watch the flex and how quickly the pick moves. A loose stack springs back. A set key pin moves freely before meeting a stop. Pressing through that stop can overset it.</p></details>
 <details><summary>Tension and security pins</summary>
 <p>Enable Security pins to include spool and serrated drivers. Easy has 1–2, Medium 3–4 and High 5–6. Turn it off for standard drivers only. Changing this setting starts a new lock.</p>
-<p>Tap W/S or ↑/↓ for 1% steps, hold to repeat, or click the gauge to ramp to a value. Watch the dial for plug rotation. Increase tension to engage pins. Excess tension makes loaded pins harder to move. Each lock responds differently.</p>
+<p>Tap W/S or ↑/↓ for 2% steps, hold to repeat, or click the gauge to ramp to a value. Watch the dial for plug rotation. Increase tension to engage pins. Excess tension makes loaded pins harder to move. Each lock responds differently.</p>
 <p>A spool’s narrow waist lets the plug turn partway before the shoulder catches. This is a false set. As you lift the spool, watch the dial turn back toward zero. That movement is counter-rotation. Gradually increase pick pressure or ease tension slightly to let the plug turn back. Too little tension can drop set pins. Ease off the pick as the spool clears to avoid an overset. On Medium and especially High, pressing hard makes serrations bite. Try lighter pressure as you ease tension. Serrations may click several times. Ease tension while lifting to cross a groove. If the pin loses contact with the plug, gently raise tension again.</p>
 <p>An overset key pin stays wedged across the shear line after the pick lowers. Release the pick and ease tension gradually. Listen for a drop and recheck earlier pins. Releasing too much tension can lose progress.</p></details>
 <details><summary>Hooks, wrench and keyways</summary>
@@ -1828,7 +1833,7 @@ function showParameters() {
   };
   write(
     $("summary"),
-    way.name + " · " + seed + " · " + tension + "% tension · " + number(angle) + "° plug",
+    way.name + " · " + seed + " · " + tensionLabel(tension) + " tension · " + number(angle) + "° plug",
   );
   pins.forEach((p, i) => {
     const row = transparencyRows[i];
@@ -2393,7 +2398,7 @@ function guide() {
       : action === "bottom" ? "Switch to Bottom" : action === "top" ? "Switch to Top"
       : action === "lower" ? "Lower pick"
       : action === "hook" ? "Use " + hooks[lock.hook]
-      : action === "tension" ? `Use ${t.suggestedTension}% tension`
+      : action === "tension" ? `Use ${tensionLabel(t.suggestedTension)} tension`
       : entry ? "Insert pick" : "Set pin " + n);
   }
   if (won) {
@@ -2445,12 +2450,12 @@ function guide() {
       "Give pin 1 another quick click. On Easy, you’ll hear a double chime when a pin is set. Then try lifting pin 2 the same way you lifted pin 1.",
       "Listen for two high notes where you heard a low knock before. When you’re ready, drag down over pin 2 and let go at the click.");
   if (demonstrateGroove) return show("prepare", "Let’s feel a serration catch",
-    `The grooves can slip past when the tension is light. Hold W to raise it to 30% so you can feel one catch on pin ${n}. You’re at ${tension}% now.`,
-    "Choose Use 30% tension, then drag down slowly. Watch where the pin stops when you hear the first click.", "tension");
+    `The grooves can slip past when the tension is light. Hold W to raise it to 60% so you can feel one catch on pin ${n}. You’re at ${tensionLabel(tension)} now.`,
+    "Choose Use 60% tension, then drag down slowly. Watch where the pin stops when you hear the first click.", "tension");
   if (!ready && !caught && (!p.passed || !binding(p))) return show("tension", "Give the wrench a little tension",
     (held ? "Let go of the pick first. " : "") +
-      (tension > 30 ? "Hold S to lower" : "Hold W to raise") + " the tension to about 25%. You’re at " + tension + "% now. This slight turn of the lock helps keep each pin in place once you set it.",
-    "You can also click a quarter of the way along the tension gauge or choose Use 25% tension.", "tension");
+      (tension > 30 ? "Hold S to lower" : "Hold W to raise") + " the tension to about 50%. You’re at " + tensionLabel(tension) + " now. This slight turn of the lock helps keep each pin in place once you set it.",
+    "You can also click the midpoint of the tension gauge or choose Use 50% tension.", "tension");
   if (held && !aimed) return show("aim", "Line up the tip with pin " + n,
     "Let go first so you can move the pick sideways. Once the tip is under pin " + n + ", press and drag down to lift it.",
     t.covered || blind ? "Let go, then press directly below the arrow. Dragging down pushes the handle down and the tip up."
@@ -2505,7 +2510,7 @@ function guide() {
     t.feltGroove = true;
     return show("groove" + p.passed, "You caught a groove (" + p.passed + " of " + notches(p).length + ")",
       `That click came from a groove. ${held ? "Keep lifting" : "Lift"} pin ${n} gently and tap S to ease the tension until the pin moves again.`,
-      `Try lowering the tension to 25% and lifting pin ${n} again. You may hear several clicks. The pin count goes up only when the pin is set.`, "tension");
+      `Try lowering the tension to 50% and lifting pin ${n} again. You may hear several clicks. The pin count goes up only when the pin is set.`, "tension");
   }
   if (caught) {
     return show("caught", "False set · The spool caught",
@@ -2520,7 +2525,7 @@ function guide() {
     if (t.feltGroove || p.passed) return show("grooves", "Listen for the next click",
       t.covered ? "Keep lifting under the arrow. You may hear a few small clicks before the lock opens."
         : `Keep lifting pin ${n} gently. Watch the seam move past each groove until it reaches the dashed line.`,
-      `Try about 25% tension. Lift slowly and watch for the pin count to go up. You can also choose Set pin ${n} to move on.`);
+      `Try about 50% tension. Lift slowly and watch for the pin count to go up. You can also choose Set pin ${n} to move on.`);
     return show("serrated", `Pin ${n} is serrated`,
       t.covered ? "Lift slowly under the arrow. Can you hear the small clicks as the grooves pass the edge of the lock?"
         : `Look for the three little grooves on the silver part of pin ${n}. Lift slowly and watch where the pin stops at the first click.`,

@@ -96,8 +96,8 @@ async function exercise() {
   pips[49].onclick();
   window.onpointerup();
   assert.equal(tension, 25);
-  for (let target of [100, 2]) {
-    pips[target / 2 - 1].onclick();
+  for (const target of [50, 1, 25]) {
+    pips[target - 1].onclick();
     const dir = Math.sign(target - tension);
     for (let i = 0; i < 180 && tension !== target; i++) {
       const before = tension;
@@ -106,7 +106,15 @@ async function exercise() {
     }
     advance(5);
     assert.equal(tension, target);
+    if (target === 50) adjust(1);
+    assert.equal($("percent").textContent, target * 2 + "%");
+    assert.equal(pips.filter((pip) => pip.style.backgroundColor).length, target);
   }
+  start(1);
+  window.onpointerup();
+  assert.equal($("percent").textContent, "52%");
+  $("down").onclick({ detail: 0 });
+  assert.equal($("percent").textContent, "50%");
   pips[49].onclick();
   advance(5);
   start(-1);
@@ -118,7 +126,7 @@ async function exercise() {
   reset();
   advance(5);
   assert.equal(tension, 25);
-  assert.equal($("percent").textContent, "25%");
+  assert.equal($("percent").textContent, "50%");
   assert.equal(way.name, "Open");
   x = pins[0].x;
   y = lowerLimit();
@@ -209,8 +217,8 @@ async function exercise() {
     "dropping a pin does not enable diagnostics",
   );
   reset();
-  drive(3);
-  tension = 90;
+  drive(2);
+  tension = maxTension;
   x = pins.find(binding).x;
   held = true;
   advance(100);
@@ -304,7 +312,7 @@ async function exercise() {
   // Two pins held by the same plug should release independently.
   $("difficulty").selectedIndex = 0;
   profile = 2;
-  generate("E-1-N");
+  generate("E-180-N");
   drive(3);
   x = pins[0].x;
   held = true;
@@ -312,7 +320,7 @@ async function exercise() {
   assert.ok(captions.some((c) => c.kind === "probeUnset" && c.at === x));
   reset();
   drive(5);
-  tension = 60;
+  tension = maxTension;
   for (const p of pins.slice(0, 2)) {
     x = p.x;
     held = true;
@@ -395,7 +403,7 @@ async function exercise() {
   generate("H-SIM97");
   assert.equal(pins[0].target, 0);
   for (const p of pins.slice(1)) p.gap = 7;
-  tension = 100;
+  tension = maxTension;
   advance(2);
   assert.equal(pins[0].state, "set", "zero-lift key pin sets without a lift");
   tension = 0;
@@ -451,7 +459,7 @@ async function exercise() {
     generate(code);
     assert.equal(JSON.stringify(pins), initial);
     const loads = pins.filter(binding).length;
-    tension = 60;
+    tension = maxTension;
     advance(2);
     if (pins.filter(binding).length > loads) shared = true;
     reset();
@@ -469,7 +477,7 @@ async function exercise() {
       for (let j = 0; j < 620 && p.state !== "set"; j++) {
         drive(liftPressure(p));
         if (p.state === "false") tension = releaseTension(p);
-        else if (p.passed && p.lift > p.target - 0.3 && !binding(p)) tension = Math.min(60, tension + 1);
+        else if (p.passed && p.lift > p.target - 0.3 && !binding(p)) tension = Math.min(maxTension, tension + 1);
         const previous = angle;
         advance(1);
         if (p.pressure > 0 && angle < previous) counterRotation = true;
@@ -711,7 +719,7 @@ async function exercise() {
     assert.equal(pin.state, "false");
     assert.match($("lesson").textContent, /False set/);
     assert.match($("instruction").textContent, /counter-rotation/);
-    assert.doesNotMatch($("instruction").textContent, /22%/);
+    assert.doesNotMatch($("instruction").textContent, /44%/);
     const caughtAngle = angle;
     while (tension > 22) {
       adjust(-1);
@@ -726,7 +734,7 @@ async function exercise() {
     guide();
     if (i) assert.equal(pins[0].state, "set");
     if (mission > 2) {
-      assert.equal($("assist").textContent, "Use 30% tension");
+      assert.equal($("assist").textContent, "Use 60% tension");
       $("assist").onclick();
       assert.equal(tension, 30);
       liftPin(i + 1);
@@ -1085,7 +1093,7 @@ function simulate(count) {
               drive(attempt >= 6 ? 5 : liftPressure(pin));
             }
             if (!caught && pin.state !== "false" && pin.passed && !binding(pin) && pin.lift >= pin.target - 0.3)
-              tension = Math.min(60, tension + 1);
+              tension = Math.min(maxTension, tension + 1);
             advance(1);
           }
           held = false;
