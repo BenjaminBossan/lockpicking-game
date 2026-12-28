@@ -21,3 +21,7 @@ Move the mouse left and right to move the pick. Hold the left mouse button to st
 Tension can be increased or decreased with W/S or arrow up/down, you can also change the tension with a click on the corresponding bar. You can switch between top or bottom of the keyway tension. Unlike in a real lock, the pins don't drop when you switch.
 
 When the pick makes contact with the lock or a pin, you get a short visual clue into the lock by making the frame transparent. This replaces the tactile feedback that would be crucial for picking a real lock. Also, listen to the sounds, which indicate the state of the pins.
+
+## Development
+
+See technical-decription.md. The program was written bei GPT-6.2 and 6.3.
