@@ -2,7 +2,7 @@
 
 Play the game online here: https://benjaminbossan.github.io/lockpicking-game/.
 
-![Screenshot](./assets/game.png)
+![Screenshot](./assets/gameplay.png)
 
 ## Description
 
@@ -10,7 +10,7 @@ This game helps you better understand how locks and lockpicking work. It teaches
 
 If you're new, click "Start tutorial" to learn about lockpicking and the controls of the game. You can enable "transparency mode" to see a cutout of the lock and additional numbers to help you pick it.
 
-![Transparency mode](./assets/transparency-mode.png)
+![Transparency mode](./assets/transparency_mode.png)
 
 If you're more advanced, try enabling security pins or choose a higher difficulty. The history shows your past successes and allows you to replay a lock -- try to beat your best time. Share the random seed with others to compare your performance.
 
